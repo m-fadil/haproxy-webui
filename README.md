@@ -81,6 +81,32 @@ make lint
 - `make lint` menjalankan oxlint dan `go vet`.
 - Test backend memakai fake binary HAProxy dan fake master socket; HAProxy nyata belum diuji di mesin ini.
 
+## Docker
+
+Build image:
+
+```bash
+docker build -t haproxy-webui:local .
+```
+
+Atau langsung lewat Compose:
+
+```bash
+cp .env.example .env
+# isi TS_AUTHKEY
+docker compose up -d --build
+```
+
+- `tailscale` menjadi pemilik network namespace.
+- `webui` ikut `network_mode: service:tailscale`, jadi UI tersedia di `http://<TS_HOSTNAME>.<tailnet>.ts.net:9000` tanpa external network.
+- `haproxy` juga ikut netns Tailscale dan menunggu `webui` sehat.
+- Volume `haproxy-data` dipakai bersama: webui menulis `/config/haproxy.cfg`, HAProxy membaca `/usr/local/etc/haproxy:ro`.
+- Volume `haproxy-run` membawa master CLI socket; HAProxy menulis socket, webui mengirim `reload`.
+- Entrypoint webui mengisi config awal dari `examples/haproxy.cfg` jika volume masih kosong, lalu drop ke UID 1000/GID 99.
+- Image final memakai basis `haproxy:3.0-alpine` agar binary HAProxy untuk `haproxy -c` selalu tersedia.
+
+Untuk pengujian lokal tanpa Tailscale, gunakan file Compose terpisah yang mengganti service `tailscale` dengan netns owner sederhana dan mem-publish port `9000`.
+
 ## Konfigurasi
 
 | Variabel | Default | Keterangan |

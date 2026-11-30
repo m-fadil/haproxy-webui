@@ -1,0 +1,66 @@
+name: tailscale-haproxy
+
+services:
+  tailscale:
+    image: tailscale/tailscale:stable
+    container_name: tailscale-haproxy-ts
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Jakarta
+      TS_AUTHKEY: ${TS_AUTHKEY}
+      TS_HOSTNAME: ${TS_HOSTNAME:-tailscale-haproxy}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "false"
+      TS_ACCEPT_DNS: "true"
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - NET_ADMIN
+
+  webui:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: haproxy-webui:local
+    container_name: tailscale-haproxy-webui
+    restart: unless-stopped
+    network_mode: service:tailscale
+    depends_on:
+      tailscale:
+        condition: service_started
+    volumes:
+      - haproxy-data:/config
+      - haproxy-run:/var/run/haproxy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:9000/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  haproxy:
+    image: haproxy:3.0-alpine
+    container_name: tailscale-haproxy
+    restart: unless-stopped
+    network_mode: service:tailscale
+    depends_on:
+      tailscale:
+        condition: service_started
+      webui:
+        condition: service_healthy
+    command:
+      - haproxy
+      - -S
+      - /var/run/haproxy/master.sock,mode,660,level,operator
+      - -f
+      - /usr/local/etc/haproxy/haproxy.cfg
+    volumes:
+      - haproxy-data:/usr/local/etc/haproxy:ro
+      - haproxy-run:/var/run/haproxy
+
+volumes:
+  tailscale-state:
+  haproxy-data:
+  haproxy-run:

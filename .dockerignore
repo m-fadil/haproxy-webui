@@ -1,0 +1,9 @@
+.git
+.env
+.env.*
+data
+dist
+bin
+node_modules
+*.log
+compose.yaml
