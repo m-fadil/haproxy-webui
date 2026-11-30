@@ -1,7 +1,7 @@
 {
   "name": "haproxy-webui",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Web UI for managing haproxy.cfg",
   "type": "module",
   "engines": {

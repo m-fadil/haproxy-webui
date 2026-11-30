@@ -116,35 +116,29 @@ CI invokes Go and Node directly; the `nix-shell` wrappers in the Makefile are lo
 Tag a release after bumping `package.json`:
 
 ```bash
-# set "version" in package.json, e.g. 0.1.0
-git tag v0.1.0
-git push origin v0.1.0
+# set "version" in package.json, e.g. 0.1.1
+git tag v0.1.1
+git push origin v0.1.1
 ```
 
 The workflow fails when the tag and `package.json` version differ.
 
 ## Docker
 
-Build the image:
-
-```bash
-docker build -t haproxy-webui:local .
-```
-
-Published release images are also available:
-
-```bash
-docker pull ghcr.io/m-fadil/haproxy-webui:0.1.0
-```
-
-If the GHCR package is private, run `docker login ghcr.io` first or make the package public in the repository settings.
-
-Or use Compose directly:
+Compose pulls the published image:
 
 ```bash
 cp .env.example .env
 # fill in TS_AUTHKEY
-docker compose up -d --build
+docker compose up -d
+```
+
+The default image is `ghcr.io/m-fadil/haproxy-webui:0.1.1`; override it with `HAPROXY_WEBUI_IMAGE` to pin another release tag. If the GHCR package is private, run `docker login ghcr.io` first or make the package public in the repository settings.
+
+Build locally from source instead:
+
+```bash
+docker build -t haproxy-webui:local .
 ```
 
 - `tailscale` owns the network namespace.

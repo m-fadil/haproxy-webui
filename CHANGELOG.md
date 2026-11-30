@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.1.1 - 2026-11-30
+
+### Changed
+
+- Compose pulls the published `ghcr.io/m-fadil/haproxy-webui` image instead of building locally; override with `HAPROXY_WEBUI_IMAGE`.
+- GitHub Actions use Node 24-compatible action majors, and Go module caching is disabled when no `go.sum` exists.
+
+### Fixed
+
+- Removed the Actions Node 20 deprecation and Go cache restore warnings.
+
 ## v0.1.0 - 2026-11-30
 
 ### Added
