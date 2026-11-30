@@ -2,7 +2,7 @@
 
 Web UI for managing a single `haproxy.cfg` file: view, edit, validate, apply, and reload HAProxy. The sections panel parses `global`, `defaults`, and `listen` blocks so listeners can be added or removed without hand-editing the raw file; other section types are grouped under Other for editing and deletion, and everything stays in sync with the raw file.
 
-Phase 1 focuses on functionality: raw editor, section panel for common blocks, validation, backup, atomic write, reload, and rollback. There is no diff viewer or config history in the UI yet; authentication is optional.
+Phase 1 focuses on functionality: raw editor, section panel for common blocks, validation, backup, atomic write, reload, and rollback. There is no diff viewer or config history in the UI yet; authentication is optional. See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 ## Stack
 
@@ -19,6 +19,7 @@ internal/config/              env, .env loader, config validation
 internal/haproxy/             domain: meta, read, validate, apply, reload
 internal/httpapi/             HTTP: router, handlers, static SPA, middleware
 Makefile                      dev, build, test, lint, clean
+.github/workflows/            CI and release workflows
 src/main.tsx                  React entrypoint
 src/App.tsx                   app shell composition
 src/api/haproxy.ts            API client
@@ -91,6 +92,37 @@ make lint
 - `make lint` runs oxlint and `go vet`.
 - Backend tests use a fake HAProxy binary and a fake master socket; real HAProxy has not been tested on this machine.
 
+## CI
+
+`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests:
+
+- `go vet ./...` and `go test ./...`
+- `npm run test:web`
+- `npm run build:web`
+- oxlint
+- Docker image build plus a `/api/health` smoke test
+
+CI invokes Go and Node directly; the `nix-shell` wrappers in the Makefile are local-only.
+
+## Release
+
+`.github/workflows/release.yml` runs on `v*.*.*` tags, or manually against a tag. It:
+
+1. verifies the tag matches the `version` in `package.json`;
+2. runs the same checks as CI;
+3. publishes Linux `amd64` and `arm64` tarballs (binary, `dist/`, README, changelog, example config) with SHA-256 checksums and build provenance;
+4. pushes a multi-arch image to `ghcr.io/m-fadil/haproxy-webui`, tagged `X.Y.Z`, `X.Y`, `X`, and `latest` for stable releases.
+
+Tag a release after bumping `package.json`:
+
+```bash
+# set "version" in package.json, e.g. 0.1.0
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+The workflow fails when the tag and `package.json` version differ.
+
 ## Docker
 
 Build the image:
@@ -98,6 +130,14 @@ Build the image:
 ```bash
 docker build -t haproxy-webui:local .
 ```
+
+Published release images are also available:
+
+```bash
+docker pull ghcr.io/m-fadil/haproxy-webui:0.1.0
+```
+
+If the GHCR package is private, run `docker login ghcr.io` first or make the package public in the repository settings.
 
 Or use Compose directly:
 
@@ -114,7 +154,7 @@ docker compose up -d --build
 - The `haproxy-run` volume carries the master CLI socket; HAProxy writes the socket, webui sends `reload`.
 - The webui entrypoint seeds the initial config from `examples/haproxy.cfg` when the volume is empty, then drops to UID 1000/GID 99.
 - The final image is based on `haproxy:3.0-alpine` so the HAProxy binary for `haproxy -c` is always available.
-- The stack publishes the unauthenticated UI to your tailnet; restrict it with Tailscale ACLs, or set `WEBUI_AUTH_USER`/`WEBUI_AUTH_PASSWORD` in `.env` to enable Basic Auth.
+- The stack publishes the UI to your tailnet; without Basic Auth it is unauthenticated. Restrict it with Tailscale ACLs, or set `WEBUI_AUTH_USER`/`WEBUI_AUTH_PASSWORD` in `.env` to enable Basic Auth.
 
 For local testing without Tailscale, use a separate Compose file that replaces the `tailscale` service with a simple netns owner and publishes port `9000`.
 
@@ -226,6 +266,5 @@ Anyone who can open an unauthenticated UI can change the proxy config and reload
 - Raw editor plus section add/remove; no full structured form for every HAProxy directive yet.
 - No diff viewer, UI history, or multi-file config yet.
 - Authentication is optional HTTP Basic Auth; no audit log yet.
-- No prebuilt Docker image; build it locally.
 - Reload only through the master CLI; no `kill -USR2` fallback yet.
 - The Go backend and UI have not been tested against a real HAProxy; tests use a fake binary/socket.

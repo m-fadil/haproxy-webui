@@ -1,0 +1,57 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: go vet ./...
+      - run: go test ./...
+      - run: npm run test:web
+      - run: npm run build:web
+      - run: ./node_modules/.bin/oxlint
+
+  container:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t haproxy-webui:ci .
+      - name: Smoke test container
+        run: |
+          set -euo pipefail
+          docker run -d --name haproxy-webui-ci -p 9000:9000 haproxy-webui:ci
+          trap 'docker rm -f haproxy-webui-ci >/dev/null 2>&1 || true' EXIT
+
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:9000/api/health > /tmp/health.json; then
+              break
+            fi
+            sleep 1
+          done
+
+          jq -e '.configPath == "/config/haproxy.cfg"' /tmp/health.json
+          docker logs haproxy-webui-ci

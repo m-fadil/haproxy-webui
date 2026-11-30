@@ -1,0 +1,30 @@
+# Changelog
+
+## v0.1.0 - 2026-11-30
+
+### Added
+
+- Single-file HAProxy config editor: view, edit, validate, apply, atomic write, backup, reload, and rollback.
+- Interactive sections panel for `global`, `defaults`, and `listen` blocks: add, edit, delete, and live sync with the raw editor.
+- Optional HTTP Basic Auth (`WEBUI_AUTH_USER` / `WEBUI_AUTH_PASSWORD`) and a Host allowlist (`ALLOWED_HOSTS`).
+- Tailscale Compose stack sharing the config volume and HAProxy master CLI socket.
+- CI and release workflows: Linux `amd64`/`arm64` archives with SHA-256 checksums and build provenance, plus a multi-arch GHCR image.
+
+### Changed
+
+- Frontend restructured around a thin `App` shell, feature components, hooks, an API client, and shared types.
+- UI, documentation, comments, and backend messages are in English.
+- Reloads are serialized with applies; backups are pruned to the newest 50.
+- The sections panel keeps `frontend`/`backend`/other blocks under Other without add buttons.
+
+### Fixed
+
+- Sections parser handles indented headers, preserves trailing comments, and uses stable section IDs.
+- Reload and rollback failures are surfaced in the UI; failed applies no longer leave stale state.
+- JSON content-type enforcement, 413 body limits, CSP, and server read/write timeouts.
+- Serve failures now exit non-zero; `Reload file` asks before discarding unsaved edits.
+
+### Security
+
+- Host and Origin checks block DNS rebinding and cross-site state-changing requests.
+- Optional Basic Auth, CSP, and Tailscale ACL guidance for exposed deployments.
