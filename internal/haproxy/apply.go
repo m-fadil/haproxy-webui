@@ -46,7 +46,7 @@ func (m *Manager) Apply(ctx context.Context, content string) (ApplyResult, error
 
 	if previous != nil {
 		if err := m.writeAtomic(*previous); err != nil {
-			return result, fmt.Errorf("%w: rollback gagal: %v", ErrReloadFailed, err)
+			return result, fmt.Errorf("%w: rollback failed: %v", ErrReloadFailed, err)
 		}
 		rollbackReload := m.Reload(ctx)
 		result.RolledBack = true

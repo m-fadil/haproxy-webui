@@ -36,7 +36,7 @@ func (s *server) handleConfig(w http.ResponseWriter, _ *http.Request) {
 	read, err := s.manager.Read()
 	if err != nil {
 		s.logger.Error("read config", "error", err)
-		writeError(w, http.StatusInternalServerError, "Gagal membaca config.")
+		writeError(w, http.StatusInternalServerError, "Failed to read config.")
 		return
 	}
 	writeJSON(w, http.StatusOK, configResponse{
@@ -54,7 +54,7 @@ func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
 	validation, err := s.manager.Validate(r.Context(), content)
 	if err != nil {
 		s.logger.Error("validate config", "error", err)
-		writeError(w, http.StatusInternalServerError, "Gagal memvalidasi config.")
+		writeError(w, http.StatusInternalServerError, "Failed to validate config.")
 		return
 	}
 	writeJSON(w, http.StatusOK, validation)
@@ -72,14 +72,14 @@ func (s *server) handleApply(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, result)
 	case errors.Is(err, haproxy.ErrInvalidConfig):
 		writeJSON(w, http.StatusBadRequest, applyErrorResponse{
-			Error:      "Config tidak valid; file tidak diubah.",
+			Error:      "Config is invalid; the file was not changed.",
 			Validation: &result.Validation,
 			Backup:     result.Backup,
 		})
 	case errors.Is(err, haproxy.ErrReloadFailed):
-		message := "Reload gagal; config lama dikembalikan."
+		message := "Reload failed; the previous config was restored."
 		if !result.RolledBack {
-			message = "Reload gagal; config baru tetap di disk karena tidak ada config lama."
+			message = "Reload failed; the new config remains on disk because there was no previous config."
 		}
 		writeJSON(w, http.StatusBadGateway, applyErrorResponse{
 			Error:          message,
@@ -91,7 +91,7 @@ func (s *server) handleApply(w http.ResponseWriter, r *http.Request) {
 		})
 	default:
 		s.logger.Error("apply config", "error", err)
-		writeError(w, http.StatusInternalServerError, "Gagal menerapkan config.")
+		writeError(w, http.StatusInternalServerError, "Failed to apply config.")
 	}
 }
 
@@ -105,7 +105,7 @@ func (s *server) handleReload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleAPINotFound(w http.ResponseWriter, _ *http.Request) {
-	writeError(w, http.StatusNotFound, "Endpoint API tidak ditemukan.")
+	writeError(w, http.StatusNotFound, "API endpoint not found.")
 }
 
 func decodeContent(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -115,7 +115,7 @@ func decodeContent(w http.ResponseWriter, r *http.Request) (string, bool) {
 
 	var request contentRequest
 	if err := decoder.Decode(&request); err != nil {
-		writeError(w, http.StatusBadRequest, "Body JSON tidak valid.")
+		writeError(w, http.StatusBadRequest, "Invalid JSON body.")
 		return "", false
 	}
 	return request.Content, true

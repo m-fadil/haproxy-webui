@@ -1,0 +1,145 @@
+import { useCallback, useEffect, useState } from 'react'
+import {
+  ApiError,
+  applyConfig,
+  getConfig,
+  reloadHaproxy,
+  validateConfig,
+} from '@/api/haproxy'
+import type {
+  ApplyResponse,
+  BusyState,
+  ConfigResponse,
+  ReloadResponse,
+  StatusMessage,
+  ValidationResponse,
+} from '@/types/haproxy'
+
+function errorText(error: unknown) {
+  return error instanceof Error ? error.message : String(error)
+}
+
+export function useHAProxyConfig() {
+  const [content, setContent] = useState('')
+  const [saved, setSaved] = useState('')
+  const [meta, setMeta] = useState<ConfigResponse | null>(null)
+  const [busy, setBusy] = useState<BusyState>('load')
+  const [status, setStatus] = useState<StatusMessage | null>(null)
+  const [validation, setValidation] = useState<ValidationResponse | null>(null)
+  const [reloadResult, setReloadResult] = useState<ReloadResponse | null>(null)
+  const [backup, setBackup] = useState<string | null>(null)
+
+  const loadFromDisk = useCallback(async () => {
+    try {
+      const data = await getConfig()
+      setMeta(data)
+      setContent(data.content)
+      setSaved(data.content)
+      setValidation(null)
+      setReloadResult(null)
+      setBackup(null)
+      setStatus({
+        kind: 'info',
+        text: data.configExists
+          ? 'Config loaded from disk.'
+          : 'Config file does not exist yet. Write a config, then apply it.',
+      })
+    } catch (error) {
+      setStatus({ kind: 'error', text: errorText(error) })
+    } finally {
+      setBusy(null)
+    }
+  }, [])
+
+  useEffect(() => {
+    // State updates happen after the awaited request, not synchronously.
+    // oxlint-disable-next-line react/set-state-in-effect
+    void loadFromDisk()
+  }, [loadFromDisk])
+
+  async function loadFile() {
+    setBusy('load')
+    await loadFromDisk()
+  }
+
+  async function validate() {
+    setBusy('validate')
+    setValidation(null)
+    try {
+      const result = await validateConfig(content)
+      setValidation(result)
+      setStatus({
+        kind: result.ok ? 'success' : 'error',
+        text: result.ok ? 'Config is valid.' : 'Config is invalid.',
+      })
+    } catch (error) {
+      setStatus({ kind: 'error', text: errorText(error) })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function apply() {
+    setBusy('apply')
+    setValidation(null)
+    setBackup(null)
+    try {
+      const result: ApplyResponse = await applyConfig(content)
+      setSaved(content)
+      setMeta((current) =>
+        current ? { ...current, configExists: true } : current,
+      )
+      setValidation(result.validation)
+      setReloadResult(result.reload)
+      setBackup(result.backup)
+      setStatus({
+        kind: 'success',
+        text: 'Config applied and HAProxy reloaded successfully.',
+      })
+    } catch (error) {
+      if (error instanceof ApiError && error.payload) {
+        if (error.payload.validation) setValidation(error.payload.validation)
+        if (error.payload.reload) setReloadResult(error.payload.reload)
+        if (error.payload.backup !== undefined) setBackup(error.payload.backup)
+      }
+      setStatus({ kind: 'error', text: errorText(error) })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function reload() {
+    setBusy('reload')
+    try {
+      const result = await reloadHaproxy()
+      setReloadResult(result)
+      setStatus({
+        kind: result.ok ? 'success' : 'error',
+        text: result.ok ? 'HAProxy reload succeeded.' : 'HAProxy reload failed.',
+      })
+    } catch (error) {
+      if (error instanceof ApiError && error.payload?.reload) {
+        setReloadResult(error.payload.reload)
+      }
+      setStatus({ kind: 'error', text: errorText(error) })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return {
+    content,
+    setContent,
+    meta,
+    busy,
+    status,
+    validation,
+    reloadResult,
+    backup,
+    dirty: content !== saved,
+    loadFile,
+    validate,
+    apply,
+    reload,
+  }
+}

@@ -48,7 +48,7 @@ func (m *Manager) Validate(ctx context.Context, content string) (Validation, err
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return Validation{
 			OK:     false,
-			Output: fmt.Sprintf("Validasi timeout setelah %s.\n%s", m.opts.ValidateTimeout, text),
+			Output: fmt.Sprintf("Validation timed out after %s.\n%s", m.opts.ValidateTimeout, text),
 		}, nil
 	}
 	if strings.TrimSpace(text) == "" {

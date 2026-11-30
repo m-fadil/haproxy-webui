@@ -58,7 +58,7 @@ func (s *server) recoverer(next http.Handler) http.Handler {
 					"stack", string(debug.Stack()),
 				)
 				if !recorder.wroteHeader {
-					writeError(recorder, http.StatusInternalServerError, "Terjadi kesalahan internal.")
+					writeError(recorder, http.StatusInternalServerError, "Internal server error.")
 				}
 			}
 		}()

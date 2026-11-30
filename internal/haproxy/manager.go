@@ -11,9 +11,9 @@ import (
 
 var (
 	// ErrInvalidConfig means haproxy -c rejected the candidate configuration.
-	ErrInvalidConfig = errors.New("config tidak valid")
+	ErrInvalidConfig = errors.New("invalid config")
 	// ErrReloadFailed means the master CLI rejected the reload.
-	ErrReloadFailed = errors.New("reload HAProxy gagal")
+	ErrReloadFailed = errors.New("HAProxy reload failed")
 )
 
 // Options contains the paths and timeouts used by Manager.

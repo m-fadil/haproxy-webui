@@ -23,7 +23,7 @@ func (m *Manager) Reload(ctx context.Context) Reload {
 	if err != nil {
 		return Reload{
 			OK:     false,
-			Output: fmt.Sprintf("Tidak bisa terhubung ke master socket %s: %v", m.opts.MasterSocket, err),
+			Output: fmt.Sprintf("Cannot connect to master socket %s: %v", m.opts.MasterSocket, err),
 		}
 	}
 	defer conn.Close()
@@ -35,7 +35,7 @@ func (m *Manager) Reload(ctx context.Context) Reload {
 	}
 
 	if _, err := conn.Write([]byte("reload\n")); err != nil {
-		return Reload{OK: false, Output: fmt.Sprintf("Gagal mengirim reload: %v", err)}
+		return Reload{OK: false, Output: fmt.Sprintf("Failed to send reload: %v", err)}
 	}
 
 	var output strings.Builder
@@ -59,10 +59,10 @@ func (m *Manager) Reload(ctx context.Context) Reload {
 
 	text := trimOutput(strings.TrimSpace(output.String()))
 	if text == "" {
-		text = "Master socket ditutup tanpa respons."
+		text = "Master socket closed without a response."
 	}
 	if !matched && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		text = fmt.Sprintf("Timeout menunggu reload setelah %s.\n%s", m.opts.ReloadTimeout, text)
+		text = fmt.Sprintf("Timed out waiting for reload after %s.\n%s", m.opts.ReloadTimeout, text)
 	}
 
 	matches := reloadStatusPattern.FindAllStringSubmatch(text, -1)

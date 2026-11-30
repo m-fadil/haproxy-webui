@@ -31,7 +31,7 @@ func (s *server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	if err != nil || info.IsDir() {
 		filePath = filepath.Join(s.webDir, "index.html")
 		if _, err := os.Stat(filePath); err != nil {
-			writeError(w, http.StatusServiceUnavailable, "UI belum di-build. Jalankan `npm run build` atau `npm run dev`.")
+			writeError(w, http.StatusServiceUnavailable, "The UI has not been built. Run `npm run build` or `npm run dev`.")
 			return
 		}
 	}

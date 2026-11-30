@@ -1,132 +1,139 @@
 # HAProxy WebUI
 
-Web UI untuk mengelola satu file `haproxy.cfg`: lihat, edit, validasi, terapkan, dan reload HAProxy.
+Web UI for managing a single `haproxy.cfg` file: view, edit, validate, apply, and reload HAProxy. The sections panel parses `global`, `defaults`, and `listen` blocks so listeners can be added or removed without hand-editing the raw file; other section types remain editable in the raw file and stay in sync.
 
-Fase 1 fokus pada fungsi: editor raw, validasi, backup, atomic write, reload, dan rollback. Belum ada auth, diff viewer, atau riwayat di UI.
+Phase 1 focuses on functionality: raw editor, section panel for common blocks, validation, backup, atomic write, reload, and rollback. There is no auth, diff viewer, or config history in the UI yet.
 
 ## Stack
 
-- **Backend**: Go (standard library), disusun sebagai aplikasi biasa dengan `cmd/` dan `internal/`.
+- **Backend**: Go (standard library), laid out as a conventional app with `cmd/` and `internal/`.
 - **Frontend**: Vite + React + TypeScript.
-- **UI**: Tailwind CSS v4 + shadcn/ui (preset `radix-nova`), token di `src/index.css`, komponen di `src/components/ui`.
-- **Toolchain**: Go dijalankan lewat `nix-shell -p go` karena Go tidak terpasang langsung di mesin ini.
+- **UI**: Tailwind CSS v4 + shadcn/ui (preset `radix-nova`), tokens in `src/index.css`, components in `src/components/ui`.
+- **Toolchain**: Go runs through `nix-shell -p go` because Go is not installed directly on this machine.
 
-## Struktur
+## Structure
 
 ```text
-cmd/webui/main.go          entrypoint, signal, graceful shutdown
-internal/config/           env, .env loader, validasi konfigurasi
-internal/haproxy/          domain: meta, read, validate, apply, reload
-internal/httpapi/          HTTP: router, handler, static SPA, middleware
-Makefile                   dev, build, test, lint, clean
-src/                       React + shadcn/ui
-src/components/ui/         komponen shadcn
-src/lib/utils.ts           cn()
-examples/haproxy.cfg       contoh config
+cmd/webui/main.go             entrypoint, signals, graceful shutdown
+internal/config/              env, .env loader, config validation
+internal/haproxy/             domain: meta, read, validate, apply, reload
+internal/httpapi/             HTTP: router, handlers, static SPA, middleware
+Makefile                      dev, build, test, lint, clean
+src/main.tsx                  React entrypoint
+src/App.tsx                   app shell composition
+src/api/haproxy.ts            API client
+src/hooks/use-haproxy-config.ts  config state and actions
+src/types/haproxy.ts          API types
+src/components/haproxy/       config feature components
+src/lib/haproxy-config.ts     section parser, add/remove/replace transforms
+src/components/layout/        app header and footer
+src/components/ui/            shadcn components
+src/lib/utils.ts              cn()
+examples/haproxy.cfg          example config
 ```
 
-Pemisahan ini menjaga aturan bisnis HAProxy tetap di `internal/haproxy`, sedangkan HTTP hanya menerjemahkan request/response.
+This separation keeps HAProxy business rules in `internal/haproxy`, while HTTP only translates requests and responses. On the frontend, `App.tsx` only composes the shell; config state lives in `src/hooks`, API calls in `src/api`, and components in `src/components`.
 
-## Prasyarat
+## Prerequisites
 
 - Node.js 20.12+.
-- `nix-shell` dengan Go (`nix-shell -p go --version`).
-- Binary HAProxy untuk `haproxy -c` (versi harus sama dengan HAProxy yang berjalan).
-- HAProxy dijalankan dengan master CLI socket (`-S`) untuk apply/reload.
+- `nix-shell` with Go (`nix-shell -p go --version`).
+- HAProxy binary for `haproxy -c` (version must match the running HAProxy).
+- HAProxy running with the master CLI socket (`-S`) for apply/reload.
 
-## Menjalankan development
+## Development
 
 ```bash
 npm install
 cp .env.example .env
 cp examples/haproxy.cfg data/haproxy.cfg
 make dev
-# atau: npm run dev
+# or: npm run dev
 ```
 
 - UI: <http://localhost:5173>
 - API: <http://127.0.0.1:3001>
-- `make dev` membangun `bin/haproxy-webui-dev`, menjalankannya bersama Vite, dan membersihkan kedua proses saat Ctrl+C.
-- Perubahan backend memerlukan restart `make dev`; Vite tetap HMR untuk frontend.
-- `make help` menampilkan target yang tersedia.
+- `make dev` builds `bin/haproxy-webui-dev`, runs it alongside Vite, and stops both processes on Ctrl+C.
+- Backend changes require restarting `make dev`; Vite keeps HMR for the frontend.
+- `make help` lists the available targets.
 
-Menjalankan API saja:
+Run the API only:
 
 ```bash
 make dev-api
-# atau: npm run dev:api
+# or: npm run dev:api
 ```
 
-## Build dan jalankan
+## Build and run
 
 ```bash
 make build
 make start
-# atau: npm run build && npm start
+# or: npm run build && npm start
 ```
 
-- `make build` menjalankan typecheck, build Vite ke `dist/`, lalu `go build` ke `bin/haproxy-webui`.
-- `make start` menjalankan binary Go; UI dan API sama-sama di <http://127.0.0.1:3001>.
-- Go membaca `.env` sendiri saat startup.
+- `make build` runs the typecheck, builds Vite into `dist/`, then runs `go build` to `bin/haproxy-webui`.
+- `make start` runs the Go binary; the UI and API are both served at <http://127.0.0.1:3001>.
+- Go reads `.env` itself at startup.
 
-## Test dan lint
+## Tests and lint
 
 ```bash
 make test
 make lint
-# atau: npm run test:api && npm run lint
+# or: npm run test:api && npm run lint
 ```
 
-- `make test` menjalankan `go test ./...` via nix-shell.
-- `make lint` menjalankan oxlint dan `go vet`.
-- Test backend memakai fake binary HAProxy dan fake master socket; HAProxy nyata belum diuji di mesin ini.
+- `make test` runs `go test ./...` through nix-shell.
+- `make lint` runs oxlint and `go vet`.
+- Backend tests use a fake HAProxy binary and a fake master socket; real HAProxy has not been tested on this machine.
 
 ## Docker
 
-Build image:
+Build the image:
 
 ```bash
 docker build -t haproxy-webui:local .
 ```
 
-Atau langsung lewat Compose:
+Or use Compose directly:
 
 ```bash
 cp .env.example .env
-# isi TS_AUTHKEY
+# fill in TS_AUTHKEY
 docker compose up -d --build
 ```
 
-- `tailscale` menjadi pemilik network namespace.
-- `webui` ikut `network_mode: service:tailscale`, jadi UI tersedia di `http://<TS_HOSTNAME>.<tailnet>.ts.net:9000` tanpa external network.
-- `haproxy` juga ikut netns Tailscale dan menunggu `webui` sehat.
-- Volume `haproxy-data` dipakai bersama: webui menulis `/config/haproxy.cfg`, HAProxy membaca `/usr/local/etc/haproxy:ro`.
-- Volume `haproxy-run` membawa master CLI socket; HAProxy menulis socket, webui mengirim `reload`.
-- Entrypoint webui mengisi config awal dari `examples/haproxy.cfg` jika volume masih kosong, lalu drop ke UID 1000/GID 99.
-- Image final memakai basis `haproxy:3.0-alpine` agar binary HAProxy untuk `haproxy -c` selalu tersedia.
+- `tailscale` owns the network namespace.
+- `webui` uses `network_mode: service:tailscale`, so the UI is available at `http://<TS_HOSTNAME>.<tailnet>.ts.net:9000` without an external network.
+- `haproxy` also joins the Tailscale netns and waits for `webui` to become healthy.
+- The shared `haproxy-data` volume is used by both: webui writes `/config/haproxy.cfg`, HAProxy reads `/usr/local/etc/haproxy:ro`.
+- The `haproxy-run` volume carries the master CLI socket; HAProxy writes the socket, webui sends `reload`.
+- The webui entrypoint seeds the initial config from `examples/haproxy.cfg` when the volume is empty, then drops to UID 1000/GID 99.
+- The final image is based on `haproxy:3.0-alpine` so the HAProxy binary for `haproxy -c` is always available.
 
-Untuk pengujian lokal tanpa Tailscale, gunakan file Compose terpisah yang mengganti service `tailscale` dengan netns owner sederhana dan mem-publish port `9000`.
+For local testing without Tailscale, use a separate Compose file that replaces the `tailscale` service with a simple netns owner and publishes port `9000`.
 
-## Konfigurasi
+## Configuration
 
-| Variabel | Default | Keterangan |
+| Variable | Default | Description |
 |---|---|---|
-| `HOST` | `127.0.0.1` | Alamat listen API |
-| `PORT` | `3001` | Port API |
-| `WEB_DIR` | `./dist` | Direktori hasil build frontend |
-| `HAPROXY_CONFIG` | `./data/haproxy.cfg` | File yang dikelola; harus writable |
-| `HAPROXY_BIN` | `haproxy` | Binary untuk `haproxy -c` |
-| `HAPROXY_MASTER_SOCKET` | `/var/run/haproxy/master.sock` | Socket master CLI |
-| `HAPROXY_BACKUP_DIR` | `./data/backups` | Tempat backup |
-| `HAPROXY_RELOAD_TIMEOUT_MS` | `15000` | Timeout reload |
-| `HAPROXY_VALIDATE_TIMEOUT_MS` | `10000` | Timeout validasi |
-| `VITE_API_TARGET` | `http://127.0.0.1:3001` | Target proxy Vite |
+| `HOST` | `127.0.0.1` | API listen address |
+| `PORT` | `3001` | API port |
+| `WEB_DIR` | `./dist` | Frontend build output directory |
+| `HAPROXY_CONFIG` | `./data/haproxy.cfg` | Managed file; must be writable |
+| `HAPROXY_BIN` | `haproxy` | Binary for `haproxy -c` |
+| `HAPROXY_MASTER_SOCKET` | `/var/run/haproxy/master.sock` | Master CLI socket |
+| `HAPROXY_BACKUP_DIR` | `./data/backups` | Backup directory |
+| `HAPROXY_RELOAD_TIMEOUT_MS` | `15000` | Reload timeout |
+| `HAPROXY_VALIDATE_TIMEOUT_MS` | `10000` | Validation timeout |
+| `VITE_API_TARGET` | `http://127.0.0.1:3001` | Vite proxy target |
 
-Gunakan path absolut di config HAProxy. Validasi berjalan di direktori config, sedangkan HAProxy di container bisa berjalan dari direktori lain.
+Use absolute paths in the HAProxy config. Validation runs in the config directory, while HAProxy in the container may run from a different directory.
 
-## Integrasi dengan HAProxy
+## HAProxy integration
 
-Container HAProxy harus membuka master CLI:
+The HAProxy container must expose the master CLI:
 
 ```yaml
 command:
@@ -140,72 +147,72 @@ volumes:
   - haproxy-run:/var/run/haproxy
 ```
 
-WebUI harus bisa:
+The WebUI must be able to:
 
-- membaca dan menulis file config yang sama;
-- mengakses socket master CLI.
+- read and write the same config file;
+- access the master CLI socket.
 
-Jika WebUI berjalan di host, mount direktori socket ke host dan arahkan `HAPROXY_MASTER_SOCKET` ke path host. Jika berjalan sebagai container, gunakan volume yang sama dan UID/GID yang cocok dengan opsi `uid`/`gid`.
+If the WebUI runs on the host, mount the socket directory onto the host and point `HAPROXY_MASTER_SOCKET` at the host path. If it runs as a container, use the same volume and a UID/GID that matches the `uid`/`gid` options.
 
-Contoh untuk stack `tailscale-haproxy`:
+Example for the `tailscale-haproxy` stack:
 
 ```dotenv
 HAPROXY_CONFIG=/home/fadil/Projects/docker-stacks/tailscale-haproxy/config/haproxy.cfg
-HAPROXY_MASTER_SOCKET=/path/host/ke/haproxy-run/master.sock
+HAPROXY_MASTER_SOCKET=/path/on/host/to/haproxy-run/master.sock
 HAPROXY_BIN=/usr/local/sbin/haproxy
 ```
 
-Stack tersebut belum membuka master CLI; tambahkan `-S` dan volume socket terlebih dahulu.
+That stack does not expose the master CLI yet; add `-S` and the socket volume first.
 
-## Alur apply
+## Apply flow
 
-1. Config divalidasi dengan `haproxy -c`.
-2. Config lama dibackup ke `HAPROXY_BACKUP_DIR`.
-3. Config baru ditulis ke file sementara di direktori yang sama, lalu di-rename atomik.
-4. WebUI mengirim `reload` ke master CLI.
-5. Jika reload gagal, config lama dikembalikan dan reload dicoba lagi.
+1. The config is validated with `haproxy -c`.
+2. The previous config is backed up to `HAPROXY_BACKUP_DIR`.
+3. The new config is written to a temporary file in the same directory, then renamed atomically.
+4. The WebUI sends `reload` to the master CLI.
+5. If the reload fails, the previous config is restored and the reload is retried.
 
-`Apply` diserialisasi dengan mutex agar dua request tidak saling menimpa.
+`Apply` is serialized with a mutex so two requests cannot overwrite each other.
 
 ## API
 
-| Method | Path | Fungsi |
+| Method | Path | Function |
 |---|---|---|
-| `GET` | `/api/health` | Status path, binary, dan socket |
-| `GET` | `/api/config` | Isi config saat ini |
-| `POST` | `/api/validate` | Validasi `{ "content": "..." }` |
-| `POST` | `/api/apply` | Validasi, backup, tulis, reload |
-| `POST` | `/api/reload` | Reload tanpa mengubah config |
+| `GET` | `/api/health` | Status of paths, binary, and socket |
+| `GET` | `/api/config` | Current config contents |
+| `POST` | `/api/validate` | Validate `{ "content": "..." }` |
+| `POST` | `/api/apply` | Validate, back up, write, reload |
+| `POST` | `/api/reload` | Reload without changing the config |
 
-## shadcn dan token
+## shadcn and tokens
 
-- Token warna, radius, dan font ada di `src/index.css`.
-- Tema aktif adalah dark (`<html class="dark">`).
-- Komponen yang dipakai: Button, Card, Badge, Textarea, Alert, Separator, ScrollArea, Spinner.
-- Tambah komponen dengan CLI, jangan menulis ulang komponen shadcn:
+- Color, radius, and font tokens live in `src/index.css`.
+- The active theme is dark (`<html class="dark">`).
+- Components in use: Button, Card, Badge, Textarea, Alert, Separator, ScrollArea, Spinner.
+- Add components with the CLI; do not rewrite shadcn components:
 
 ```bash
 npx shadcn@latest add dialog table
 ```
 
-## Keamanan
+## Security
 
-Fase 1 belum punya autentikasi. Backend default hanya listen di `127.0.0.1`.
+Phase 1 has no authentication. By default the backend only listens on `127.0.0.1`.
 
-Jangan expose UI ke jaringan publik. Jika perlu diakses dari Tailscale atau jaringan lain:
+Do not expose the UI to a public network. If it must be reachable over Tailscale or another network:
 
-- tambahkan auth di reverse proxy atau aplikasi;
-- batasi dengan Tailscale ACL;
-- gunakan HTTPS;
-- jangan beri akses Docker socket.
+- add auth in a reverse proxy or in the app;
+- restrict access with Tailscale ACLs;
+- use HTTPS;
+- do not grant access to the Docker socket.
 
-Siapa pun yang bisa membuka UI bisa mengubah config proxy dan me-reload HAProxy.
+Anyone who can open the UI can change the proxy config and reload HAProxy.
 
-## Batasan Fase 1
+## Phase 1 limitations
 
-- Editor raw; belum ada form mapping terstruktur.
-- Belum ada diff viewer, riwayat di UI, atau multi-file config.
-- Belum ada autentikasi dan audit log.
-- Belum ada image Docker.
-- Reload hanya lewat master CLI; belum ada fallback `kill -USR2`.
-- Backend Go dan UI belum diuji terhadap HAProxy nyata; test memakai fake binary/socket.
+- Raw editor plus section add/remove; no full structured form for every HAProxy directive yet.
+- No diff viewer, UI history, or multi-file config yet.
+- No authentication or audit log yet.
+- No prebuilt Docker image; build it locally.
+- Reload only through the master CLI; no `kill -USR2` fallback yet.
+- The Go backend and UI have not been tested against a real HAProxy; tests use a fake binary/socket.
