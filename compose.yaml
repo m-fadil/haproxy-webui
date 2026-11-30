@@ -27,6 +27,10 @@ services:
     container_name: tailscale-haproxy-webui
     restart: unless-stopped
     network_mode: service:tailscale
+    environment:
+      WEBUI_AUTH_USER: ${WEBUI_AUTH_USER:-}
+      WEBUI_AUTH_PASSWORD: ${WEBUI_AUTH_PASSWORD:-}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}
     depends_on:
       tailscale:
         condition: service_started

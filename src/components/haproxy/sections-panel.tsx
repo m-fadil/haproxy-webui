@@ -60,7 +60,7 @@ export function SectionsPanel({
   disabled,
 }: SectionsPanelProps) {
   const sections = useMemo(() => parseHAProxyConfig(content), [content])
-  const [expanded, setExpanded] = useState<Record<number, boolean>>({})
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const [adding, setAdding] = useState<NewSectionType | null>(null)
 
   function addSection(input: NewSectionInput) {
@@ -68,8 +68,8 @@ export function SectionsPanel({
     setAdding(null)
   }
 
-  function toggleSection(start: number) {
-    setExpanded((current) => ({ ...current, [start]: !current[start] }))
+  function toggleSection(id: string) {
+    setExpanded((current) => ({ ...current, [id]: !current[id] }))
   }
 
   function deleteSection(section: ConfigSection) {
@@ -106,10 +106,10 @@ export function SectionsPanel({
 
               {groupSections.map((section) => (
                 <SectionCard
-                  key={section.start}
+                  key={section.id}
                   section={section}
-                  expanded={expanded[section.start] ?? false}
-                  onToggle={() => toggleSection(section.start)}
+                  expanded={expanded[section.id] ?? false}
+                  onToggle={() => toggleSection(section.id)}
                   onDelete={() => deleteSection(section)}
                   onContentChange={(next) =>
                     onChange(replaceSection(content, section, next))
@@ -122,6 +122,7 @@ export function SectionsPanel({
                 (adding === addType ? (
                   <AddSectionForm
                     type={addType}
+                    disabled={disabled}
                     onAdd={addSection}
                     onCancel={() => setAdding(null)}
                   />

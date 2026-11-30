@@ -17,23 +17,44 @@ type Manager interface {
 	Reload(context.Context) haproxy.Reload
 }
 
+// Options configures the HTTP server.
+type Options struct {
+	WebDir       string
+	AllowedHosts []string
+	AuthUser     string
+	AuthPassword string
+}
+
 type server struct {
-	manager Manager
-	webDir  string
-	logger  *slog.Logger
+	manager      Manager
+	webDir       string
+	logger       *slog.Logger
+	allowedHosts map[string]struct{}
+	authUser     string
+	authPassword string
 }
 
 // New builds the HTTP handler. API routes are explicit; any other GET path is
 // treated as a static file with an index.html SPA fallback.
-func New(manager Manager, webDir string, logger *slog.Logger) http.Handler {
+func New(manager Manager, opts Options, logger *slog.Logger) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
 
+	allowedHosts := make(map[string]struct{}, len(opts.AllowedHosts))
+	for _, host := range opts.AllowedHosts {
+		if normalized := normalizeHost(host); normalized != "" {
+			allowedHosts[normalized] = struct{}{}
+		}
+	}
+
 	s := &server{
-		manager: manager,
-		webDir:  webDir,
-		logger:  logger,
+		manager:      manager,
+		webDir:       opts.WebDir,
+		logger:       logger,
+		allowedHosts: allowedHosts,
+		authUser:     opts.AuthUser,
+		authPassword: opts.AuthPassword,
 	}
 
 	mux := http.NewServeMux()
@@ -45,5 +66,5 @@ func New(manager Manager, webDir string, logger *slog.Logger) http.Handler {
 	mux.HandleFunc("/api/", s.handleAPINotFound)
 	mux.HandleFunc("/", s.handleStatic)
 
-	return s.recoverer(s.loggerMiddleware(s.securityHeaders(mux)))
+	return s.recoverer(s.loggerMiddleware(s.securityHeaders(s.requestGuard(s.authenticate(mux)))))
 }

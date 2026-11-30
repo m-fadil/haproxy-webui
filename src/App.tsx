@@ -28,6 +28,7 @@ export default function App() {
           />
           <OutputCard title="Validation" value={config.validation} />
           <OutputCard title="Reload" value={config.reloadResult} />
+          <OutputCard title="Rollback reload" value={config.rollbackReload} />
         </aside>
 
         <div className="flex min-w-0 flex-col gap-4">

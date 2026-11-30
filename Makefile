@@ -7,7 +7,7 @@ BIN := ./bin/haproxy-webui
 BIN_DEV := ./bin/haproxy-webui-dev
 GO_SOURCES := $(shell find cmd internal -name '*.go' -type f)
 
-.PHONY: help dev dev-api dev-web build build-web build-api start test lint fmt install clean
+.PHONY: help dev dev-api dev-web build build-web build-api start test test-web lint fmt install clean
 
 help:
 	@printf '%s\n' \
@@ -16,6 +16,7 @@ help:
 		'make dev-web   Run Vite only' \
 		'make build     Build frontend and Go binary' \
 		'make test      Run Go tests' \
+		'make test-web  Run frontend tests' \
 		'make lint      Run oxlint and go vet' \
 		'make start     Run the built binary' \
 		'make fmt       Format Go sources' \
@@ -58,6 +59,9 @@ start: $(BIN)
 
 test:
 	$(GO) 'go test ./...'
+
+test-web:
+	./node_modules/.bin/vitest run
 
 lint:
 	./node_modules/.bin/oxlint

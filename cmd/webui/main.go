@@ -36,33 +36,47 @@ func main() {
 	})
 
 	server := &http.Server{
-		Addr:              cfg.Addr(),
-		Handler:           httpapi.New(manager, cfg.WebDir, logger),
+		Addr: cfg.Addr(),
+		Handler: httpapi.New(manager, httpapi.Options{
+			WebDir:       cfg.WebDir,
+			AllowedHosts: cfg.AllowedHosts,
+			AuthUser:     cfg.AuthUser,
+			AuthPassword: cfg.AuthPassword,
+		}, logger),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      120 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	serveErr := make(chan error, 1)
 	go func() {
-		logger.Info("listening",
-			"addr", cfg.Addr(),
-			"webDir", cfg.WebDir,
-			"config", cfg.HAProxyConfig,
-			"masterSocket", cfg.MasterSocket,
-		)
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("http server", "error", err)
-			stop()
-		}
+		serveErr <- server.ListenAndServe()
 	}()
 
-	<-ctx.Done()
+	logger.Info("listening",
+		"addr", cfg.Addr(),
+		"webDir", cfg.WebDir,
+		"config", cfg.HAProxyConfig,
+		"masterSocket", cfg.MasterSocket,
+	)
+
+	select {
+	case err := <-serveErr:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("http server", "error", err)
+			os.Exit(1)
+		}
+	case <-ctx.Done():
+	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		logger.Error("shutdown", "error", err)
+		os.Exit(1)
 	}
 }

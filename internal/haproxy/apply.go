@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 )
+
+const maxBackups = 50
 
 // Apply validates, backs up, writes atomically, and reloads HAProxy. It
 // serializes all applies so concurrent requests cannot interleave writes.
@@ -38,7 +41,7 @@ func (m *Manager) Apply(ctx context.Context, content string) (ApplyResult, error
 		return result, err
 	}
 
-	result.Reload = m.Reload(ctx)
+	result.Reload = m.reload(ctx)
 	if result.Reload.OK {
 		result.OK = true
 		return result, nil
@@ -46,9 +49,10 @@ func (m *Manager) Apply(ctx context.Context, content string) (ApplyResult, error
 
 	if previous != nil {
 		if err := m.writeAtomic(*previous); err != nil {
-			return result, fmt.Errorf("%w: rollback failed: %v", ErrReloadFailed, err)
+			result.RollbackError = fmt.Sprintf("failed to restore the previous config: %v", err)
+			return result, fmt.Errorf("%w: %s", ErrReloadFailed, result.RollbackError)
 		}
-		rollbackReload := m.Reload(ctx)
+		rollbackReload := m.reload(ctx)
 		result.RolledBack = true
 		result.RollbackReload = &rollbackReload
 		return result, ErrReloadFailed
@@ -87,9 +91,35 @@ func (m *Manager) backup() (*string, *string, error) {
 		_ = os.Remove(backupPath)
 		return nil, nil, err
 	}
+	m.pruneBackups()
 
 	previous := string(data)
 	return &previous, &backupPath, nil
+}
+
+// pruneBackups keeps the newest maxBackups .cfg files in the backup
+// directory. It is best-effort: failures must not block an apply.
+func (m *Manager) pruneBackups() {
+	entries, err := os.ReadDir(m.opts.BackupDir)
+	if err != nil {
+		return
+	}
+
+	files := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ".cfg" {
+			continue
+		}
+		files = append(files, entry.Name())
+	}
+	if len(files) <= maxBackups {
+		return
+	}
+
+	sort.Strings(files)
+	for _, name := range files[:len(files)-maxBackups] {
+		_ = os.Remove(filepath.Join(m.opts.BackupDir, name))
+	}
 }
 
 // writeAtomic writes content to a temporary file in the config directory,

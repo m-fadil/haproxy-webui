@@ -17,9 +17,26 @@ const SECTION_KEYWORDS: Record<string, true> = {
   'crt-store': true,
 }
 
+// These keywords are also valid proxy directives (for example
+// "resolvers dns" inside defaults). Indented occurrences must stay directives.
+const INDENTED_SECTION_KEYWORDS: Record<string, true> = {
+  global: true,
+  defaults: true,
+  frontend: true,
+  backend: true,
+  listen: true,
+  userlist: true,
+  program: true,
+  ring: true,
+  'log-forward': true,
+  'fcgi-app': true,
+  'crt-store': true,
+}
+
 export type SectionKind = 'global' | 'defaults' | 'listen' | 'other'
 
 export type ConfigSection = {
+  id: string
   keyword: string
   name: string
   kind: SectionKind
@@ -49,27 +66,55 @@ function sectionKind(keyword: string): SectionKind {
 }
 
 function headerKeyword(line: string): string | null {
-  if (!line || /^\s/.test(line) || line.startsWith('#')) return null
-  const [keyword] = line.trim().split(/\s+/)
-  return Object.hasOwn(SECTION_KEYWORDS, keyword) ? keyword : null
+  const trimmed = line.trim()
+  if (!trimmed || trimmed.startsWith('#')) return null
+
+  const [keyword] = trimmed.split(/\s+/)
+  if (!Object.hasOwn(SECTION_KEYWORDS, keyword)) return null
+
+  const indented = line !== line.trimStart()
+  if (indented && !Object.hasOwn(INDENTED_SECTION_KEYWORDS, keyword)) {
+    return null
+  }
+  return keyword
 }
 
-// parseHAProxyConfig splits the file at column-0 section headers. Directives
-// and comments stay inside the section they belong to.
+// Section ranges stop before trailing blank lines and comments so those stay
+// in the raw file when a section is edited or deleted.
+function sectionContentEnd(lines: string[], start: number, end: number): number {
+  let index = end
+  while (index > start + 1) {
+    const line = lines[index - 1].trim()
+    if (line !== '' && !line.startsWith('#')) break
+    index -= 1
+  }
+  return index
+}
+
+// parseHAProxyConfig splits the file at section headers. Directives and
+// comments stay inside the section they belong to.
 export function parseHAProxyConfig(content: string): ConfigSection[] {
   const lines = content.split('\n')
   const sections: ConfigSection[] = []
+  const occurrences = new Map<string, number>()
   let current: { keyword: string; name: string; start: number } | null = null
 
   function pushSection(end: number) {
     if (!current) return
+
+    const contentEnd = sectionContentEnd(lines, current.start, end)
+    const identity = `${current.keyword}\u0000${current.name}`
+    const occurrence = (occurrences.get(identity) ?? 0) + 1
+    occurrences.set(identity, occurrence)
+
     sections.push({
+      id: `${current.keyword}:${current.name}:${occurrence}`,
       keyword: current.keyword,
       name: current.name,
       kind: sectionKind(current.keyword),
       start: current.start,
-      end,
-      content: lines.slice(current.start, end).join('\n'),
+      end: contentEnd,
+      content: lines.slice(current.start, contentEnd).join('\n'),
     })
   }
 

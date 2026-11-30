@@ -1,8 +1,8 @@
 # HAProxy WebUI
 
-Web UI for managing a single `haproxy.cfg` file: view, edit, validate, apply, and reload HAProxy. The sections panel parses `global`, `defaults`, and `listen` blocks so listeners can be added or removed without hand-editing the raw file; other section types remain editable in the raw file and stay in sync.
+Web UI for managing a single `haproxy.cfg` file: view, edit, validate, apply, and reload HAProxy. The sections panel parses `global`, `defaults`, and `listen` blocks so listeners can be added or removed without hand-editing the raw file; other section types are grouped under Other for editing and deletion, and everything stays in sync with the raw file.
 
-Phase 1 focuses on functionality: raw editor, section panel for common blocks, validation, backup, atomic write, reload, and rollback. There is no auth, diff viewer, or config history in the UI yet.
+Phase 1 focuses on functionality: raw editor, section panel for common blocks, validation, backup, atomic write, reload, and rollback. There is no diff viewer or config history in the UI yet; authentication is optional.
 
 ## Stack
 
@@ -46,6 +46,7 @@ This separation keeps HAProxy business rules in `internal/haproxy`, while HTTP o
 ```bash
 npm install
 cp .env.example .env
+mkdir -p data
 cp examples/haproxy.cfg data/haproxy.cfg
 make dev
 # or: npm run dev
@@ -80,11 +81,13 @@ make start
 
 ```bash
 make test
+make test-web
 make lint
-# or: npm run test:api && npm run lint
+# or: npm run test:api && npm run test:web && npm run lint
 ```
 
 - `make test` runs `go test ./...` through nix-shell.
+- `make test-web` runs the frontend tests with Vitest.
 - `make lint` runs oxlint and `go vet`.
 - Backend tests use a fake HAProxy binary and a fake master socket; real HAProxy has not been tested on this machine.
 
@@ -111,6 +114,7 @@ docker compose up -d --build
 - The `haproxy-run` volume carries the master CLI socket; HAProxy writes the socket, webui sends `reload`.
 - The webui entrypoint seeds the initial config from `examples/haproxy.cfg` when the volume is empty, then drops to UID 1000/GID 99.
 - The final image is based on `haproxy:3.0-alpine` so the HAProxy binary for `haproxy -c` is always available.
+- The stack publishes the unauthenticated UI to your tailnet; restrict it with Tailscale ACLs, or set `WEBUI_AUTH_USER`/`WEBUI_AUTH_PASSWORD` in `.env` to enable Basic Auth.
 
 For local testing without Tailscale, use a separate Compose file that replaces the `tailscale` service with a simple netns owner and publishes port `9000`.
 
@@ -128,6 +132,11 @@ For local testing without Tailscale, use a separate Compose file that replaces t
 | `HAPROXY_RELOAD_TIMEOUT_MS` | `15000` | Reload timeout |
 | `HAPROXY_VALIDATE_TIMEOUT_MS` | `10000` | Validation timeout |
 | `VITE_API_TARGET` | `http://127.0.0.1:3001` | Vite proxy target |
+| `ALLOWED_HOSTS` | empty | Extra allowed `Host` values, comma-separated |
+| `WEBUI_AUTH_USER` | empty | Optional HTTP Basic Auth user |
+| `WEBUI_AUTH_PASSWORD` | empty | Optional HTTP Basic Auth password |
+
+The API always allows `localhost`, loopback IPs, and `*.ts.net` hostnames. Add other hostnames (LAN IPs, reverse-proxy names) to `ALLOWED_HOSTS`. Set both `WEBUI_AUTH_USER` and `WEBUI_AUTH_PASSWORD` to require HTTP Basic Auth; setting only one is a startup error.
 
 Use absolute paths in the HAProxy config. Validation runs in the config directory, while HAProxy in the container may run from a different directory.
 
@@ -170,7 +179,7 @@ That stack does not expose the master CLI yet; add `-S` and the socket volume fi
 2. The previous config is backed up to `HAPROXY_BACKUP_DIR`.
 3. The new config is written to a temporary file in the same directory, then renamed atomically.
 4. The WebUI sends `reload` to the master CLI.
-5. If the reload fails, the previous config is restored and the reload is retried.
+5. If the reload fails and a previous config exists, it is restored and the reload is retried. Without a previous config, the new file stays on disk and the failure is reported.
 
 `Apply` is serialized with a mutex so two requests cannot overwrite each other.
 
@@ -183,6 +192,8 @@ That stack does not expose the master CLI yet; add `-S` and the socket volume fi
 | `POST` | `/api/validate` | Validate `{ "content": "..." }` |
 | `POST` | `/api/apply` | Validate, back up, write, reload |
 | `POST` | `/api/reload` | Reload without changing the config |
+
+`POST` endpoints require `Content-Type: application/json`; larger-than-2 MiB bodies are rejected with `413`. When Basic Auth is enabled, `/api/health` stays unauthenticated for container healthchecks.
 
 ## shadcn and tokens
 
@@ -197,22 +208,24 @@ npx shadcn@latest add dialog table
 
 ## Security
 
-Phase 1 has no authentication. By default the backend only listens on `127.0.0.1`.
+Phase 1 has no authentication by default. Set `WEBUI_AUTH_USER` and `WEBUI_AUTH_PASSWORD` to require HTTP Basic Auth, or add auth in a reverse proxy. The backend only listens on `127.0.0.1` unless configured otherwise.
+
+Requests are rejected when the `Host` header is not loopback, `*.ts.net`, or listed in `ALLOWED_HOSTS`, and cross-site unsafe requests are rejected. This blocks DNS rebinding and CSRF; it does not replace authentication.
 
 Do not expose the UI to a public network. If it must be reachable over Tailscale or another network:
 
-- add auth in a reverse proxy or in the app;
+- enable Basic Auth or add auth in a reverse proxy;
 - restrict access with Tailscale ACLs;
 - use HTTPS;
 - do not grant access to the Docker socket.
 
-Anyone who can open the UI can change the proxy config and reload HAProxy.
+Anyone who can open an unauthenticated UI can change the proxy config and reload HAProxy.
 
 ## Phase 1 limitations
 
 - Raw editor plus section add/remove; no full structured form for every HAProxy directive yet.
 - No diff viewer, UI history, or multi-file config yet.
-- No authentication or audit log yet.
+- Authentication is optional HTTP Basic Auth; no audit log yet.
 - No prebuilt Docker image; build it locally.
 - Reload only through the master CLI; no `kill -USR2` fallback yet.
 - The Go backend and UI have not been tested against a real HAProxy; tests use a fake binary/socket.

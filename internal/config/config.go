@@ -22,6 +22,9 @@ type Config struct {
 	BackupDir       string
 	ValidateTimeout time.Duration
 	ReloadTimeout   time.Duration
+	AllowedHosts    []string
+	AuthUser        string
+	AuthPassword    string
 }
 
 // Addr returns the host:port address to listen on.
@@ -66,6 +69,12 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	authUser := strings.TrimSpace(os.Getenv("WEBUI_AUTH_USER"))
+	authPassword := os.Getenv("WEBUI_AUTH_PASSWORD")
+	if (authUser == "") != (authPassword == "") {
+		return Config{}, errors.New("WEBUI_AUTH_USER and WEBUI_AUTH_PASSWORD must be set together")
+	}
+
 	return Config{
 		Host:            host,
 		Port:            port,
@@ -76,6 +85,9 @@ func Load() (Config, error) {
 		BackupDir:       backupDir,
 		ValidateTimeout: validateTimeout,
 		ReloadTimeout:   reloadTimeout,
+		AllowedHosts:    envList("ALLOWED_HOSTS"),
+		AuthUser:        authUser,
+		AuthPassword:    authPassword,
 	}, nil
 }
 
@@ -84,6 +96,21 @@ func env(key, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+func envList(key string) []string {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return nil
+	}
+
+	var values []string
+	for _, part := range strings.Split(raw, ",") {
+		if value := strings.TrimSpace(part); value != "" {
+			values = append(values, value)
+		}
+	}
+	return values
 }
 
 func envInt(key string, fallback int) (int, error) {

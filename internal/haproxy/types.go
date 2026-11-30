@@ -40,4 +40,5 @@ type ApplyResult struct {
 	ConfigPath     string     `json:"configPath"`
 	RolledBack     bool       `json:"rolledBack,omitempty"`
 	RollbackReload *Reload    `json:"rollbackReload,omitempty"`
+	RollbackError  string     `json:"rollbackError,omitempty"`
 }

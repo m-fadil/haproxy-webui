@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"mime"
 	"net/http"
 
 	"haproxy-webui/internal/haproxy"
@@ -24,8 +25,14 @@ type applyErrorResponse struct {
 	Validation     *haproxy.Validation `json:"validation,omitempty"`
 	Reload         *haproxy.Reload     `json:"reload,omitempty"`
 	RollbackReload *haproxy.Reload     `json:"rollbackReload,omitempty"`
+	RollbackError  string              `json:"rollbackError,omitempty"`
 	Backup         *string             `json:"backup"`
 	RolledBack     bool                `json:"rolledBack"`
+}
+
+type reloadErrorResponse struct {
+	Error  string         `json:"error"`
+	Reload haproxy.Reload `json:"reload"`
 }
 
 func (s *server) handleHealth(w http.ResponseWriter, _ *http.Request) {
@@ -78,7 +85,10 @@ func (s *server) handleApply(w http.ResponseWriter, r *http.Request) {
 		})
 	case errors.Is(err, haproxy.ErrReloadFailed):
 		message := "Reload failed; the previous config was restored."
-		if !result.RolledBack {
+		switch {
+		case result.RollbackError != "":
+			message = "Reload failed and restoring the previous config failed; the new config remains on disk: " + result.RollbackError
+		case !result.RolledBack:
 			message = "Reload failed; the new config remains on disk because there was no previous config."
 		}
 		writeJSON(w, http.StatusBadGateway, applyErrorResponse{
@@ -86,6 +96,7 @@ func (s *server) handleApply(w http.ResponseWriter, r *http.Request) {
 			Validation:     &result.Validation,
 			Reload:         &result.Reload,
 			RollbackReload: result.RollbackReload,
+			RollbackError:  result.RollbackError,
 			Backup:         result.Backup,
 			RolledBack:     result.RolledBack,
 		})
@@ -101,7 +112,10 @@ func (s *server) handleReload(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, result)
 		return
 	}
-	writeJSON(w, http.StatusBadGateway, result)
+	writeJSON(w, http.StatusBadGateway, reloadErrorResponse{
+		Error:  "HAProxy reload failed.",
+		Reload: result,
+	})
 }
 
 func (s *server) handleAPINotFound(w http.ResponseWriter, _ *http.Request) {
@@ -109,12 +123,23 @@ func (s *server) handleAPINotFound(w http.ResponseWriter, _ *http.Request) {
 }
 
 func decodeContent(w http.ResponseWriter, r *http.Request) (string, bool) {
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		writeError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json.")
+		return "", false
+	}
+
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 
 	var request contentRequest
 	if err := decoder.Decode(&request); err != nil {
+		var maxBytesError *http.MaxBytesError
+		if errors.As(err, &maxBytesError) {
+			writeError(w, http.StatusRequestEntityTooLarge, "Request body is too large.")
+			return "", false
+		}
 		writeError(w, http.StatusBadRequest, "Invalid JSON body.")
 		return "", false
 	}

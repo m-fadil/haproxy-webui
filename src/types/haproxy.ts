@@ -29,6 +29,9 @@ export type ApplyResponse = {
   reload: ReloadResponse
   backup: string | null
   configPath: string
+  rolledBack?: boolean
+  rollbackReload?: ReloadResponse
+  rollbackError?: string
 }
 
 export type ApiErrorPayload = {
@@ -36,6 +39,7 @@ export type ApiErrorPayload = {
   validation?: ValidationResponse
   reload?: ReloadResponse
   rollbackReload?: ReloadResponse
+  rollbackError?: string
   backup?: string | null
   rolledBack?: boolean
 }

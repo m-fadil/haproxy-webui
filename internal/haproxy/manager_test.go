@@ -214,6 +214,36 @@ func TestApplyReloadFailureRollsBack(t *testing.T) {
 	}
 }
 
+func TestApplyReloadFailureWithoutPreviousConfig(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "haproxy.cfg")
+	master := newFakeMaster(t)
+	master.setResult("0")
+
+	manager := New(Options{
+		ConfigPath:      configPath,
+		Binary:          writeFakeHAProxy(t),
+		MasterSocket:    master.socketPath(),
+		BackupDir:       filepath.Join(dir, "backups"),
+		ValidateTimeout: 2 * time.Second,
+		ReloadTimeout:   2 * time.Second,
+	})
+
+	result, err := manager.Apply(context.Background(), "new\n")
+	if !errors.Is(err, ErrReloadFailed) {
+		t.Fatalf("err = %v, want ErrReloadFailed", err)
+	}
+	if result.RolledBack {
+		t.Fatal("did not expect a rollback without a previous config")
+	}
+	if result.Backup != nil {
+		t.Fatalf("unexpected backup: %v", *result.Backup)
+	}
+	if got := readFile(t, configPath); got != "new\n" {
+		t.Fatalf("config = %q, want new", got)
+	}
+}
+
 func TestReadMissingConfig(t *testing.T) {
 	dir := t.TempDir()
 	manager := New(Options{
@@ -228,5 +258,31 @@ func TestReadMissingConfig(t *testing.T) {
 	}
 	if result.Content != "" || result.MTime != nil {
 		t.Fatalf("unexpected result: %+v", result)
+	}
+}
+
+func TestBackupRetention(t *testing.T) {
+	manager, _, _ := newTestManager(t, "old\n")
+	if err := os.MkdirAll(manager.opts.BackupDir, 0o755); err != nil {
+		t.Fatalf("create backup dir: %v", err)
+	}
+
+	for index := range maxBackups + 5 {
+		name := fmt.Sprintf("20200101T000000.%03dZ-old.cfg", index)
+		if err := os.WriteFile(filepath.Join(manager.opts.BackupDir, name), []byte("old"), 0o644); err != nil {
+			t.Fatalf("write backup: %v", err)
+		}
+	}
+
+	if _, _, err := manager.backup(); err != nil {
+		t.Fatalf("backup: %v", err)
+	}
+
+	entries, err := os.ReadDir(manager.opts.BackupDir)
+	if err != nil {
+		t.Fatalf("read backup dir: %v", err)
+	}
+	if len(entries) != maxBackups {
+		t.Fatalf("backup count = %d, want %d", len(entries), maxBackups)
 	}
 }

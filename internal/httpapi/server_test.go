@@ -50,12 +50,23 @@ func (s stubManager) Reload(context.Context) haproxy.Reload {
 func newTestHandler(t *testing.T, manager Manager) http.Handler {
 	t.Helper()
 
+	return newTestHandlerWithOptions(t, manager, Options{})
+}
+
+func newTestHandlerWithOptions(t *testing.T, manager Manager, opts Options) http.Handler {
+	t.Helper()
+
 	webDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(webDir, "index.html"), []byte("<html>ok</html>"), 0o644); err != nil {
 		t.Fatalf("write index: %v", err)
 	}
+	opts.WebDir = webDir
+	if len(opts.AllowedHosts) == 0 {
+		// httptest.NewRequest uses example.com as the default Host header.
+		opts.AllowedHosts = []string{"example.com"}
+	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return New(manager, webDir, logger)
+	return New(manager, opts, logger)
 }
 
 func TestHealth(t *testing.T) {
@@ -115,6 +126,7 @@ func TestApplyReloadFailure(t *testing.T) {
 		applyErr: haproxy.ErrReloadFailed,
 	})
 	request := httptest.NewRequest(http.MethodPost, "/api/apply", strings.NewReader(`{"content":"new"}`))
+	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
 
 	handler.ServeHTTP(recorder, request)
@@ -143,6 +155,7 @@ func TestApplySuccess(t *testing.T) {
 		},
 	})
 	request := httptest.NewRequest(http.MethodPost, "/api/apply", strings.NewReader(`{"content":"new"}`))
+	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
 
 	handler.ServeHTTP(recorder, request)
@@ -155,6 +168,7 @@ func TestApplySuccess(t *testing.T) {
 func TestInvalidJSON(t *testing.T) {
 	handler := newTestHandler(t, stubManager{})
 	request := httptest.NewRequest(http.MethodPost, "/api/validate", strings.NewReader(`{`))
+	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
 
 	handler.ServeHTTP(recorder, request)
@@ -203,5 +217,227 @@ func TestReadError(t *testing.T) {
 
 	if recorder.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500", recorder.Code)
+	}
+}
+
+func TestUnsupportedContentType(t *testing.T) {
+	handler := newTestHandler(t, stubManager{})
+	request := httptest.NewRequest(http.MethodPost, "/api/validate", strings.NewReader(`{"content":"global"}`))
+	request.Header.Set("Content-Type", "text/plain")
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("status = %d, want 415; body=%s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestRequestBodyTooLarge(t *testing.T) {
+	handler := newTestHandler(t, stubManager{})
+	body := `{"content":"` + strings.Repeat("a", maxBodyBytes) + `"}`
+	request := httptest.NewRequest(http.MethodPost, "/api/validate", strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d, want 413; body=%s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestReloadFailure(t *testing.T) {
+	handler := newTestHandler(t, stubManager{
+		reload: haproxy.Reload{OK: false, Output: "cannot connect to master socket"},
+	})
+	request := httptest.NewRequest(http.MethodPost, "/api/reload", nil)
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502; body=%s", recorder.Code, recorder.Body.String())
+	}
+	var payload reloadErrorResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if payload.Error == "" {
+		t.Fatal("expected error message")
+	}
+	if payload.Reload.OK || !strings.Contains(payload.Reload.Output, "cannot connect") {
+		t.Fatalf("unexpected reload payload: %+v", payload.Reload)
+	}
+}
+
+func TestApplyRollbackError(t *testing.T) {
+	handler := newTestHandler(t, stubManager{
+		apply: haproxy.ApplyResult{
+			Validation:    haproxy.Validation{OK: true},
+			Reload:        haproxy.Reload{OK: false, Output: "reload failed"},
+			RollbackError: "failed to restore the previous config: disk full",
+		},
+		applyErr: haproxy.ErrReloadFailed,
+	})
+	request := httptest.NewRequest(http.MethodPost, "/api/apply", strings.NewReader(`{"content":"new"}`))
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502; body=%s", recorder.Code, recorder.Body.String())
+	}
+	var payload applyErrorResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if payload.RolledBack {
+		t.Fatal("did not expect a successful rollback")
+	}
+	if !strings.Contains(payload.RollbackError, "disk full") || !strings.Contains(payload.Error, "restoring") {
+		t.Fatalf("unexpected rollback error payload: %+v", payload)
+	}
+}
+
+func TestHostNotAllowed(t *testing.T) {
+	handler := newTestHandler(t, stubManager{})
+	request := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	request.Host = "evil.example"
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", recorder.Code)
+	}
+}
+
+func TestCrossSiteRequestRejected(t *testing.T) {
+	handler := newTestHandler(t, stubManager{})
+	request := httptest.NewRequest(http.MethodPost, "/api/validate", strings.NewReader(`{"content":"global"}`))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Sec-Fetch-Site", "cross-site")
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", recorder.Code)
+	}
+}
+
+func TestCrossOriginRequestRejected(t *testing.T) {
+	handler := newTestHandler(t, stubManager{})
+	request := httptest.NewRequest(http.MethodPost, "/api/validate", strings.NewReader(`{"content":"global"}`))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Origin", "http://evil.example")
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", recorder.Code)
+	}
+}
+
+func TestLoopbackOriginAllowed(t *testing.T) {
+	handler := newTestHandler(t, stubManager{})
+	request := httptest.NewRequest(http.MethodPost, "/api/validate", strings.NewReader(`{"content":"global"}`))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Origin", "http://localhost:5173")
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestBasicAuth(t *testing.T) {
+	handler := newTestHandlerWithOptions(t, stubManager{}, Options{
+		AuthUser:     "admin",
+		AuthPassword: "secret",
+	})
+
+	unauthorized := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	unauthorizedRecorder := httptest.NewRecorder()
+	handler.ServeHTTP(unauthorizedRecorder, unauthorized)
+	if unauthorizedRecorder.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", unauthorizedRecorder.Code)
+	}
+	if unauthorizedRecorder.Header().Get("WWW-Authenticate") == "" {
+		t.Fatal("missing WWW-Authenticate header")
+	}
+
+	authorized := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	authorized.SetBasicAuth("admin", "secret")
+	authorizedRecorder := httptest.NewRecorder()
+	handler.ServeHTTP(authorizedRecorder, authorized)
+	if authorizedRecorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", authorizedRecorder.Code, authorizedRecorder.Body.String())
+	}
+
+	health := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	healthRecorder := httptest.NewRecorder()
+	handler.ServeHTTP(healthRecorder, health)
+	if healthRecorder.Code != http.StatusOK {
+		t.Fatalf("health status = %d, want 200", healthRecorder.Code)
+	}
+}
+
+func TestBasicAuthRejectsWrongPassword(t *testing.T) {
+	handler := newTestHandlerWithOptions(t, stubManager{}, Options{
+		AuthUser:     "admin",
+		AuthPassword: "secret",
+	})
+	request := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	request.SetBasicAuth("admin", "wrong")
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", recorder.Code)
+	}
+}
+
+func TestWithinDir(t *testing.T) {
+	webDir := filepath.Join(string(os.PathSeparator), "srv", "web")
+	cases := []struct {
+		name string
+		file string
+		want bool
+	}{
+		{name: "index", file: filepath.Join(webDir, "index.html"), want: true},
+		{name: "asset", file: filepath.Join(webDir, "assets", "app.js"), want: true},
+		{name: "parent escape", file: filepath.Join(webDir, "..", "secret"), want: false},
+		{name: "sibling prefix", file: filepath.Join(string(os.PathSeparator), "srv", "webapp", "x"), want: false},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			if got := withinDir(webDir, testCase.file); got != testCase.want {
+				t.Fatalf("withinDir(%q, %q) = %v, want %v", webDir, testCase.file, got, testCase.want)
+			}
+		})
+	}
+}
+
+func TestStaticMissingIndex(t *testing.T) {
+	webDir := t.TempDir()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	handler := New(stubManager{}, Options{
+		WebDir:       webDir,
+		AllowedHosts: []string{"example.com"},
+	}, logger)
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503; body=%s", recorder.Code, recorder.Body.String())
 	}
 }

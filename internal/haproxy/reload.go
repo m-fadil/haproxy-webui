@@ -13,8 +13,15 @@ import (
 var reloadStatusPattern = regexp.MustCompile(`Success=([01])`)
 
 // Reload sends the synchronous "reload" command to the HAProxy master CLI.
-// The master returns Success=1 after the new worker is started.
+// It is serialized with Apply so reloads cannot interleave with config writes.
 func (m *Manager) Reload(ctx context.Context) Reload {
+	m.applyMu.Lock()
+	defer m.applyMu.Unlock()
+	return m.reload(ctx)
+}
+
+// reload performs the master CLI exchange. Callers must hold applyMu.
+func (m *Manager) reload(ctx context.Context) Reload {
 	ctx, cancel := context.WithTimeout(ctx, m.opts.ReloadTimeout)
 	defer cancel()
 

@@ -4,15 +4,17 @@ import type { NewSectionInput, NewSectionType } from '@/lib/haproxy-config'
 
 type AddSectionFormProps = {
   type: NewSectionType
+  disabled: boolean
   onAdd: (input: NewSectionInput) => void
   onCancel: () => void
 }
 
 const inputClass =
-  'h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50'
+  'h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50'
 
 export function AddSectionForm({
   type,
+  disabled,
   onAdd,
   onCancel,
 }: AddSectionFormProps) {
@@ -28,7 +30,7 @@ export function AddSectionForm({
       className="flex flex-col gap-2 rounded-lg border border-dashed bg-muted/20 p-2.5"
       onSubmit={(event) => {
         event.preventDefault()
-        if (!canSubmit) return
+        if (disabled || !canSubmit) return
         onAdd({ type, name, bind, server })
       }}
     >
@@ -38,6 +40,7 @@ export function AddSectionForm({
           value={name}
           onChange={(event) => setName(event.target.value)}
           className={inputClass}
+          disabled={disabled}
           autoFocus
         />
       </label>
@@ -50,6 +53,7 @@ export function AddSectionForm({
               value={bind}
               onChange={(event) => setBind(event.target.value)}
               className={inputClass}
+              disabled={disabled}
             />
           </label>
           <label className="flex flex-col gap-1 text-[0.7rem] text-muted-foreground">
@@ -58,6 +62,7 @@ export function AddSectionForm({
               value={server}
               onChange={(event) => setServer(event.target.value)}
               className={inputClass}
+              disabled={disabled}
             />
           </label>
         </div>
@@ -67,7 +72,11 @@ export function AddSectionForm({
         <Button type="button" size="xs" variant="ghost" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit" size="xs" disabled={!canSubmit}>
+        <Button
+          type="submit"
+          size="xs"
+          disabled={disabled || !canSubmit}
+        >
           Add
         </Button>
       </div>

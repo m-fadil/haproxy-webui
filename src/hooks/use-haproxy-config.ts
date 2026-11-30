@@ -27,6 +27,9 @@ export function useHAProxyConfig() {
   const [status, setStatus] = useState<StatusMessage | null>(null)
   const [validation, setValidation] = useState<ValidationResponse | null>(null)
   const [reloadResult, setReloadResult] = useState<ReloadResponse | null>(null)
+  const [rollbackReload, setRollbackReload] = useState<ReloadResponse | null>(
+    null,
+  )
   const [backup, setBackup] = useState<string | null>(null)
 
   const loadFromDisk = useCallback(async () => {
@@ -37,6 +40,7 @@ export function useHAProxyConfig() {
       setSaved(data.content)
       setValidation(null)
       setReloadResult(null)
+      setRollbackReload(null)
       setBackup(null)
       setStatus({
         kind: 'info',
@@ -58,6 +62,12 @@ export function useHAProxyConfig() {
   }, [loadFromDisk])
 
   async function loadFile() {
+    if (
+      content !== saved &&
+      !window.confirm('Discard unsaved changes and reload from disk?')
+    ) {
+      return
+    }
     setBusy('load')
     await loadFromDisk()
   }
@@ -82,6 +92,8 @@ export function useHAProxyConfig() {
   async function apply() {
     setBusy('apply')
     setValidation(null)
+    setReloadResult(null)
+    setRollbackReload(null)
     setBackup(null)
     try {
       const result: ApplyResponse = await applyConfig(content)
@@ -100,7 +112,17 @@ export function useHAProxyConfig() {
       if (error instanceof ApiError && error.payload) {
         if (error.payload.validation) setValidation(error.payload.validation)
         if (error.payload.reload) setReloadResult(error.payload.reload)
+        if (error.payload.rollbackReload) {
+          setRollbackReload(error.payload.rollbackReload)
+        }
         if (error.payload.backup !== undefined) setBackup(error.payload.backup)
+        if (error.payload.reload && !error.payload.rolledBack) {
+          // The write succeeded; only the reload (and rollback) failed.
+          setSaved(content)
+          setMeta((current) =>
+            current ? { ...current, configExists: true } : current,
+          )
+        }
       }
       setStatus({ kind: 'error', text: errorText(error) })
     } finally {
@@ -110,11 +132,13 @@ export function useHAProxyConfig() {
 
   async function reload() {
     setBusy('reload')
+    setReloadResult(null)
+    setRollbackReload(null)
     try {
       const result = await reloadHaproxy()
       setReloadResult(result)
       setStatus({
-        kind: result.ok ? 'success' : 'error',
+        kind: 'success',
         text: result.ok ? 'HAProxy reload succeeded.' : 'HAProxy reload failed.',
       })
     } catch (error) {
@@ -135,6 +159,7 @@ export function useHAProxyConfig() {
     status,
     validation,
     reloadResult,
+    rollbackReload,
     backup,
     dirty: content !== saved,
     loadFile,
