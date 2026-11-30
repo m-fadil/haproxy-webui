@@ -44,7 +44,9 @@ services:
   haproxy:
     image: haproxy:3.0-alpine
     container_name: tailscale-haproxy
-    restart: unless-stopped
+    # No restart: startup fails while tailnet hosts in the config are unresolved,
+    # so a restart loop would spin until Tailscale joins. Start it manually after.
+    restart: "no"
     network_mode: service:tailscale
     depends_on:
       tailscale:
