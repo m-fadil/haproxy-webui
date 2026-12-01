@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"haproxy-webui/internal/haproxy"
+	"haproxy-webui/internal/hostinfo"
 )
 
 type stubManager struct {
@@ -85,6 +86,31 @@ func TestHealth(t *testing.T) {
 	}
 	if meta.ConfigPath != "/tmp/haproxy.cfg" {
 		t.Fatalf("configPath = %q", meta.ConfigPath)
+	}
+}
+
+func TestNetwork(t *testing.T) {
+	handler := newTestHandler(t, stubManager{})
+	// Cancel the request so Detect skips live reverse-DNS lookups.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	request := httptest.NewRequest(http.MethodGet, "/api/network", nil).WithContext(ctx)
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", recorder.Code, recorder.Body.String())
+	}
+	var info hostinfo.Info
+	if err := json.Unmarshal(recorder.Body.Bytes(), &info); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if info.Hostname == "" {
+		t.Fatal("expected a hostname")
+	}
+	if info.Addresses == nil {
+		t.Fatal("expected an addresses array")
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"haproxy-webui/internal/haproxy"
+	"haproxy-webui/internal/hostinfo"
 )
 
 const maxBodyBytes = 2 << 20
@@ -116,6 +117,10 @@ func (s *server) handleReload(w http.ResponseWriter, r *http.Request) {
 		Error:  "HAProxy reload failed.",
 		Reload: result,
 	})
+}
+
+func (s *server) handleNetwork(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, hostinfo.Detect(r.Context()))
 }
 
 func (s *server) handleAPINotFound(w http.ResponseWriter, _ *http.Request) {

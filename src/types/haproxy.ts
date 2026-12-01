@@ -34,6 +34,20 @@ export type ApplyResponse = {
   rollbackError?: string
 }
 
+export type NetworkAddress = {
+  interface: string
+  address: string
+  family: 'IPv4' | 'IPv6'
+  tailscale: boolean
+}
+
+export type NetworkInfo = {
+  hostname: string
+  fqdn?: string
+  tailnet?: string
+  addresses: NetworkAddress[]
+}
+
 export type ApiErrorPayload = {
   error?: string
   validation?: ValidationResponse

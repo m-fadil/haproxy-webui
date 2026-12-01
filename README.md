@@ -1,15 +1,15 @@
 # HAProxy WebUI
 
-Web UI for managing a single `haproxy.cfg` file: view, edit, validate, apply, and reload HAProxy. The sections panel parses `global`, `defaults`, and `listen` blocks so listeners can be added or removed without hand-editing the raw file; other section types are grouped under Other for editing and deletion, and everything stays in sync with the raw file.
+Web UI for managing a single `haproxy.cfg` file: edit with a CodeMirror-based editor, normalize the file format, validate, apply, and reload HAProxy. A network panel shows the hostname, MagicDNS/tailnet name, and non-loopback interface addresses to use in `bind` and `server` directives.
 
-Phase 1 focuses on functionality: raw editor, section panel for common blocks, validation, backup, atomic write, reload, and rollback. There is no diff viewer or config history in the UI yet; authentication is optional. See [CHANGELOG.md](CHANGELOG.md) for release notes.
+Phase 1 focuses on functionality: IDE-style raw editor, format checks, network info, validation, backup, atomic write, reload, and rollback. There is no diff viewer or config history in the UI yet; authentication is optional. See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 ## Stack
 
 - **Backend**: Go (standard library), laid out as a conventional app with `cmd/` and `internal/`.
 - **Frontend**: Vite + React + TypeScript.
 - **UI**: Tailwind CSS v4 + shadcn/ui (preset `radix-nova`), tokens in `src/index.css`, components in `src/components/ui`.
-- **Toolchain**: Go runs through `nix-shell -p go` because Go is not installed directly on this machine.
+- **Toolchain**: Go 1.24+ and Node 20.12+ on `PATH`; the Makefile calls `go` directly, overridable with `GO=/path/to/go`.
 
 ## Structure
 
@@ -17,6 +17,7 @@ Phase 1 focuses on functionality: raw editor, section panel for common blocks, v
 cmd/webui/main.go             entrypoint, signals, graceful shutdown
 internal/config/              env, .env loader, config validation
 internal/haproxy/             domain: meta, read, validate, apply, reload
+internal/hostinfo/            hostname, interface addresses, MagicDNS name
 internal/httpapi/             HTTP: router, handlers, static SPA, middleware
 Makefile                      dev, build, test, lint, clean
 .github/workflows/            CI and release workflows
@@ -25,8 +26,8 @@ src/App.tsx                   app shell composition
 src/api/haproxy.ts            API client
 src/hooks/use-haproxy-config.ts  config state and actions
 src/types/haproxy.ts          API types
-src/components/haproxy/       config feature components
-src/lib/haproxy-config.ts     section parser, add/remove/replace transforms
+src/components/haproxy/       config and network feature components
+src/lib/config-format.ts      LF/EOF/trailing-whitespace checks and formatting
 src/components/layout/        app header and footer
 src/components/ui/            shadcn components
 src/lib/utils.ts              cn()
@@ -37,8 +38,8 @@ This separation keeps HAProxy business rules in `internal/haproxy`, while HTTP o
 
 ## Prerequisites
 
+- Go 1.24+ (`go version`; the Makefile uses `GO` and defaults to `go`).
 - Node.js 20.12+.
-- `nix-shell` with Go (`nix-shell -p go --version`).
 - HAProxy binary for `haproxy -c` (version must match the running HAProxy).
 - HAProxy running with the master CLI socket (`-S`) for apply/reload.
 
@@ -87,7 +88,7 @@ make lint
 # or: npm run test:api && npm run test:web && npm run lint
 ```
 
-- `make test` runs `go test ./...` through nix-shell.
+- `make test` runs `go test ./...`.
 - `make test-web` runs the frontend tests with Vitest.
 - `make lint` runs oxlint and `go vet`.
 - Backend tests use a fake HAProxy binary and a fake master socket; real HAProxy has not been tested on this machine.
@@ -102,7 +103,7 @@ make lint
 - oxlint
 - Docker image build plus a `/api/health` smoke test
 
-CI invokes Go and Node directly; the `nix-shell` wrappers in the Makefile are local-only.
+CI invokes Go and Node directly, the same binaries the Makefile uses by default.
 
 ## Release
 
@@ -116,9 +117,9 @@ CI invokes Go and Node directly; the `nix-shell` wrappers in the Makefile are lo
 Tag a release after bumping `package.json`:
 
 ```bash
-# set "version" in package.json, e.g. 0.1.1
-git tag v0.1.1
-git push origin v0.1.1
+# set "version" in package.json, e.g. 0.2.0
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 The workflow fails when the tag and `package.json` version differ.
@@ -133,7 +134,7 @@ cp .env.example .env
 docker compose up -d
 ```
 
-The default image is `ghcr.io/m-fadil/haproxy-webui:0.1.1`; override it with `HAPROXY_WEBUI_IMAGE` to pin another release tag. If the GHCR package is private, run `docker login ghcr.io` first or make the package public in the repository settings.
+The default image is `ghcr.io/m-fadil/haproxy-webui:0.2.0`; override it with `HAPROXY_WEBUI_IMAGE` to pin another release tag. If the GHCR package is private, run `docker login ghcr.io` first or make the package public in the repository settings.
 
 Build locally from source instead:
 
@@ -223,6 +224,7 @@ That stack does not expose the master CLI yet; add `-S` and the socket volume fi
 |---|---|---|
 | `GET` | `/api/health` | Status of paths, binary, and socket |
 | `GET` | `/api/config` | Current config contents |
+| `GET` | `/api/network` | Hostname, interface addresses, and MagicDNS/tailnet name |
 | `POST` | `/api/validate` | Validate `{ "content": "..." }` |
 | `POST` | `/api/apply` | Validate, back up, write, reload |
 | `POST` | `/api/reload` | Reload without changing the config |
@@ -233,7 +235,7 @@ That stack does not expose the master CLI yet; add `-S` and the socket volume fi
 
 - Color, radius, and font tokens live in `src/index.css`.
 - The active theme is dark (`<html class="dark">`).
-- Components in use: Button, Card, Badge, Textarea, Alert, Separator, ScrollArea, Spinner.
+- Components in use: Button, Card, Badge, AlertDialog, Alert, Separator, ScrollArea, Spinner.
 - Add components with the CLI; do not rewrite shadcn components:
 
 ```bash
@@ -257,7 +259,7 @@ Anyone who can open an unauthenticated UI can change the proxy config and reload
 
 ## Phase 1 limitations
 
-- Raw editor plus section add/remove; no full structured form for every HAProxy directive yet.
+- Raw editor only; no full structured form for every HAProxy directive yet.
 - No diff viewer, UI history, or multi-file config yet.
 - Authentication is optional HTTP Basic Auth; no audit log yet.
 - Reload only through the master CLI; no `kill -USR2` fallback yet.

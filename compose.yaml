@@ -20,7 +20,7 @@ services:
       - NET_ADMIN
 
   webui:
-    image: ${HAPROXY_WEBUI_IMAGE:-ghcr.io/m-fadil/haproxy-webui:0.1.1}
+    image: ${HAPROXY_WEBUI_IMAGE:-ghcr.io/m-fadil/haproxy-webui:0.2.0}
     container_name: tailscale-haproxy-webui
     restart: unless-stopped
     network_mode: service:tailscale

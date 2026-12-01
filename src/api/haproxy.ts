@@ -2,6 +2,7 @@ import type {
   ApiErrorPayload,
   ApplyResponse,
   ConfigResponse,
+  NetworkInfo,
   ReloadResponse,
   ValidationResponse,
 } from '@/types/haproxy'
@@ -53,6 +54,10 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 
 export function getConfig() {
   return request<ConfigResponse>('/api/config')
+}
+
+export function getNetworkInfo() {
+  return request<NetworkInfo>('/api/network')
 }
 
 export function validateConfig(content: string) {

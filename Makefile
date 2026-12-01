@@ -1,7 +1,7 @@
 SHELL := $(shell command -v bash)
 .DEFAULT_GOAL := help
 
-GO ?= nix-shell -p go --run
+GO ?= go
 VITE ?= ./node_modules/.bin/vite
 BIN := ./bin/haproxy-webui
 BIN_DEV := ./bin/haproxy-webui-dev
@@ -12,7 +12,7 @@ GO_SOURCES := $(shell find cmd internal -name '*.go' -type f)
 help:
 	@printf '%s\n' \
 		'make dev       Build and run Go API + Vite' \
-		'make dev-api   Run Go API with nix-shell' \
+		'make dev-api   Run Go API' \
 		'make dev-web   Run Vite only' \
 		'make build     Build frontend and Go binary' \
 		'make test      Run Go tests' \
@@ -33,10 +33,10 @@ dev: $(BIN_DEV)
 
 $(BIN_DEV): $(GO_SOURCES) go.mod
 	@mkdir -p $(dir $(BIN_DEV))
-	$(GO) 'CGO_ENABLED=0 go build -o $(BIN_DEV) ./cmd/webui'
+	CGO_ENABLED=0 $(GO) build -o $(BIN_DEV) ./cmd/webui
 
 dev-api:
-	$(GO) 'CGO_ENABLED=0 go run ./cmd/webui'
+	CGO_ENABLED=0 $(GO) run ./cmd/webui
 
 dev-web:
 	$(VITE)
@@ -48,27 +48,27 @@ build-web:
 
 build-api:
 	@mkdir -p $(dir $(BIN))
-	$(GO) 'CGO_ENABLED=0 go build -trimpath -o $(BIN) ./cmd/webui'
+	CGO_ENABLED=0 $(GO) build -trimpath -o $(BIN) ./cmd/webui
 
 $(BIN): $(GO_SOURCES) go.mod
 	@mkdir -p $(dir $(BIN))
-	$(GO) 'CGO_ENABLED=0 go build -trimpath -o $(BIN) ./cmd/webui'
+	CGO_ENABLED=0 $(GO) build -trimpath -o $(BIN) ./cmd/webui
 
 start: $(BIN)
 	$(BIN)
 
 test:
-	$(GO) 'go test ./...'
+	$(GO) test ./...
 
 test-web:
 	./node_modules/.bin/vitest run
 
 lint:
 	./node_modules/.bin/oxlint
-	$(GO) 'go vet ./...'
+	$(GO) vet ./...
 
 fmt:
-	$(GO) 'gofmt -w $$(find cmd internal -name "*.go")'
+	$(GO) fmt ./...
 
 install:
 	npm install

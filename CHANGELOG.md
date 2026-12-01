@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.2.0 - 2026-12-01
+
+### Added
+
+- `GET /api/network` and a network panel with hostname, FQDN, Tailscale tailnet domain, and non-loopback addresses for `bind`/`server` directives.
+- IDE-style `haproxy.cfg` editor (CodeMirror): Ctrl+D multi-select of the next occurrence, Ctrl+F search, bracket matching, and line numbers.
+- Tab inserts four-space indentation, Shift+Tab removes it, and `Ctrl+/` toggles `#` comments.
+- Config format checks for CRLF, byte order marks, trailing whitespace, and a missing or extra newline at end of file, with one-click formatting and `Ctrl+Shift+F` (`Cmd+Shift+F` on macOS).
+
+### Changed
+
+- Format warnings render as an overlay inside the editor instead of an alert that shifts the layout.
+- Apply moved to the editor header and only appears when there are unsaved changes; Actions keeps Reload from disk, Validate, and Reload HAProxy.
+- Discarding unsaved changes asks for confirmation in a custom dialog instead of `window.confirm`.
+- The Makefile defaults to `go` on PATH instead of wrapping Go through `nix-shell`.
+
+### Removed
+
+- Interactive sections panel and its add/edit/delete transforms; the raw editor is the single source of truth.
+
 ## v0.1.1 - 2026-11-30
 
 ### Changed

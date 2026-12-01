@@ -1,7 +1,7 @@
 {
   "name": "haproxy-webui",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Web UI for managing haproxy.cfg",
   "type": "module",
   "engines": {
@@ -23,10 +23,15 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
     "@fontsource-variable/geist": "^5.3.0",
     "@tailwindcss/vite": "^4.3.5",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
+    "codemirror": "^6.0.2",
     "lucide-react": "^1.84.0",
     "radix-ui": "^1.8.1",
     "react": "^19.3.1",

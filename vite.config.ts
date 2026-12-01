@@ -9,6 +9,10 @@ import { defineConfig, loadEnv } from 'vite'
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const apiTarget = env.VITE_API_TARGET || 'http://127.0.0.1:3001'
+  const allowedHosts = (env.ALLOWED_HOSTS ?? '')
+    .split(',')
+    .map((host) => host.trim())
+    .filter(Boolean)
   const proxy = {
     '/api': {
       target: apiTarget,
@@ -27,7 +31,7 @@ export default defineConfig(({ mode }) => {
         '@': path.resolve(fileURLToPath(new URL('./src', import.meta.url))),
       },
     },
-    server: { proxy },
-    preview: { proxy },
+    server: { proxy, allowedHosts },
+    preview: { proxy, allowedHosts },
   }
 })

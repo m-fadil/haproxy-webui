@@ -62,12 +62,6 @@ export function useHAProxyConfig() {
   }, [loadFromDisk])
 
   async function loadFile() {
-    if (
-      content !== saved &&
-      !window.confirm('Discard unsaved changes and reload from disk?')
-    ) {
-      return
-    }
     setBusy('load')
     await loadFromDisk()
   }

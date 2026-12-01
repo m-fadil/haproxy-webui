@@ -1,6 +1,12 @@
-import { AlertTriangleIcon } from 'lucide-react'
+import { useMemo } from 'react'
+import {
+  AlertTriangleIcon,
+  SaveIcon,
+  Wand2Icon,
+} from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import {
   Card,
   CardAction,
@@ -10,7 +16,9 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
-import { Textarea } from '@/components/ui/textarea'
+import { Spinner } from '@/components/ui/spinner'
+import { findFormatIssues, formatConfig } from '@/lib/config-format'
+import { CodeEditor } from './code-editor'
 
 type ConfigEditorProps = {
   content: string
@@ -18,7 +26,9 @@ type ConfigEditorProps = {
   configExists: boolean | null
   dirty: boolean
   disabled: boolean
+  applying: boolean
   onChange: (content: string) => void
+  onApply: () => void
 }
 
 export function ConfigEditor({
@@ -27,8 +37,17 @@ export function ConfigEditor({
   configExists,
   dirty,
   disabled,
+  applying,
   onChange,
+  onApply,
 }: ConfigEditorProps) {
+  const issues = useMemo(() => findFormatIssues(content), [content])
+
+  const format = () => {
+    const formatted = formatConfig(content)
+    if (formatted !== content) onChange(formatted)
+  }
+
   return (
     <Card className="min-w-0">
       <CardHeader>
@@ -36,7 +55,35 @@ export function ConfigEditor({
         <CardDescription className="truncate">
           {configPath ?? 'Loading...'}
         </CardDescription>
-        <CardAction>
+        <CardAction className="flex items-center gap-1.5">
+          {issues.length > 0 && (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={format}
+              disabled={disabled}
+            >
+              <Wand2Icon data-icon="inline-start" />
+              Format
+            </Button>
+          )}
+          {dirty && (
+            <Button
+              type="button"
+              size="xs"
+              onClick={onApply}
+              disabled={disabled}
+              title="Validate, write, and reload HAProxy"
+            >
+              {applying ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <SaveIcon data-icon="inline-start" />
+              )}
+              {applying ? 'Applying...' : 'Apply'}
+            </Button>
+          )}
           <Badge variant={dirty ? 'outline' : 'secondary'}>
             {dirty ? 'Not applied' : 'Saved'}
           </Badge>
@@ -53,23 +100,31 @@ export function ConfigEditor({
             </AlertDescription>
           </Alert>
         )}
-        <Textarea
-          aria-label="haproxy.cfg content"
-          className="min-h-[52vh] resize-none font-mono text-xs leading-relaxed"
-          value={content}
-          onChange={(event) => onChange(event.target.value)}
-          disabled={disabled}
-          spellCheck={false}
-          autoCapitalize="off"
-          autoCorrect="off"
-          wrap="off"
-        />
+
+        <div className="relative min-w-0">
+          <CodeEditor
+            value={content}
+            onChange={onChange}
+            onFormat={format}
+            disabled={disabled}
+          />
+          {issues.length > 0 && (
+            <Alert className="pointer-events-none absolute right-2 bottom-2 z-10 max-w-sm shadow-lg">
+              <AlertTriangleIcon />
+              <AlertTitle>Config format needs attention</AlertTitle>
+              <AlertDescription>
+                <ul className="list-disc pl-4">
+                  {issues.map((issue) => (
+                    <li key={issue.code}>{issue.label}</li>
+                  ))}
+                </ul>
+              </AlertDescription>
+            </Alert>
+          )}
+        </div>
       </CardContent>
-      <CardFooter className="justify-between gap-2">
+      <CardFooter className="justify-end">
         <span className="text-xs text-muted-foreground">
-          Validation uses the HAProxy binary; reload uses the master CLI.
-        </span>
-        <span className="shrink-0 text-xs text-muted-foreground">
           {content.length} characters
         </span>
       </CardFooter>
