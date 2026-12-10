@@ -17,20 +17,20 @@ export default function App() {
   const [opened, setOpened] = useState(false)
   const [error, setError] = useState('')
 
-  const refreshAuth = useCallback(async () => {
-    const status = await getAuthStatus()
+  const applyAuthStatus = useCallback((status: AuthStatus) => {
     setAuth(status)
     setError('')
     if (status.authenticated) setOpened(true)
-    return status
+  }, [])
+
+  const showAuthError = useCallback((err: unknown) => {
+    setAuth(null)
+    setError(err instanceof Error ? err.message : String(err))
   }, [])
 
   const loadAuth = useCallback(() => {
-    void refreshAuth().catch((err: unknown) => {
-      setAuth(null)
-      setError(err instanceof Error ? err.message : String(err))
-    })
-  }, [refreshAuth])
+    void getAuthStatus().then(applyAuthStatus, showAuthError)
+  }, [applyAuthStatus, showAuthError])
 
   useEffect(() => {
     loadAuth()
@@ -46,8 +46,9 @@ export default function App() {
           key={String(auth.setupRequired)}
           setupRequired={auth.setupRequired}
           onAuthenticated={async () => {
-            const status = await refreshAuth()
+            const status = await getAuthStatus()
             if (!status.authenticated) throw new Error('Session cookie was not accepted.')
+            applyAuthStatus(status)
           }}
         />
       )}

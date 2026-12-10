@@ -44,15 +44,16 @@ jobs:
       - name: Smoke test container
         run: |
           set -euo pipefail
-          docker run -d --name haproxy-webui-ci -p 9000:9000 haproxy-webui:ci
+          docker run -d --name haproxy-webui-ci haproxy-webui:ci
           trap 'docker rm -f haproxy-webui-ci >/dev/null 2>&1 || true' EXIT
 
           for _ in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:9000/api/health > /tmp/health.json; then
+            if docker exec haproxy-webui-ci wget -qO- http://127.0.0.1:9000/api/health > /tmp/health.json; then
               break
             fi
             sleep 1
           done
 
-          jq -e '.configPath == "/config/haproxy.cfg"' /tmp/health.json
+          jq -e '.status == "ok"' /tmp/health.json
+          docker exec -u app haproxy-webui-ci sh -ec 'test -f /config/haproxy.cfg && test -s /config/.webui-setup-token'
           docker logs haproxy-webui-ci

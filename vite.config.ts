@@ -31,6 +31,20 @@ export default defineConfig(({ mode }) => {
         '@': path.resolve(fileURLToPath(new URL('./src', import.meta.url))),
       },
     },
+    build: {
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: 'codemirror',
+                test: /[/\\]node_modules[/\\](?:@codemirror|codemirror|@lezer)[/\\]/,
+              },
+            ],
+          },
+        },
+      },
+    },
     server: { proxy, allowedHosts },
     preview: { proxy, allowedHosts },
   }
