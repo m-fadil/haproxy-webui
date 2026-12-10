@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.3.0 - 2026-12-10
+
+### Added
+
+- See the diff between unsaved editor changes and the current `haproxy.cfg` without storing a separate draft.
+- The example config shows how to defer Tailnet backend DNS so HAProxy can start when names are unresolved and recover backends as DNS becomes available.
+
+### Changed
+
+- WebUI now requires a password and no longer accepts `WEBUI_AUTH_USER`. Set `WEBUI_AUTH_PASSWORD` or complete first-time setup using the one-time token.
+- `/api/health` remains unauthenticated and returns only `{"status":"ok"}`. Configuration and network details now require a session.
+- Compose uses a prebuilt WebUI image. Set `HAPROXY_WEBUI_IMAGE` to a compatible published tag or load `haproxy-webui:local` on the Docker host.
+
 ## v0.2.0 - 2026-12-01
 
 ### Added
