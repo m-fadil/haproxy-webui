@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.4.0 - 2026-12-10
+
+### Added
+
+- Change the WebUI password from Settings. The current browser stays signed in and keeps unsaved editor changes; other sessions are signed out.
+
+### Changed
+
+- First-time setup asks for the new password twice and no longer requires a setup token. Anyone who can reach an uninitialized WebUI can claim it.
+- `WEBUI_AUTH_PASSWORD` is now used only for initial setup or migration. Passwords saved in the data volume take precedence after restart.
+
 ## v0.3.0 - 2026-12-10
 
 ### Added
