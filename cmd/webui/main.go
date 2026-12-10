@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -35,14 +36,20 @@ func main() {
 		ReloadTimeout:   cfg.ReloadTimeout,
 	})
 
+	handler, err := httpapi.New(manager, httpapi.Options{
+		WebDir:       cfg.WebDir,
+		AllowedHosts: cfg.AllowedHosts,
+		AuthDir:      filepath.Dir(cfg.HAProxyConfig),
+		AuthPassword: cfg.AuthPassword,
+	}, logger)
+	if err != nil {
+		logger.Error("initialize WebUI authentication", "error", err)
+		os.Exit(1)
+	}
+
 	server := &http.Server{
-		Addr: cfg.Addr(),
-		Handler: httpapi.New(manager, httpapi.Options{
-			WebDir:       cfg.WebDir,
-			AllowedHosts: cfg.AllowedHosts,
-			AuthUser:     cfg.AuthUser,
-			AuthPassword: cfg.AuthPassword,
-		}, logger),
+		Addr:              cfg.Addr(),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      120 * time.Second,

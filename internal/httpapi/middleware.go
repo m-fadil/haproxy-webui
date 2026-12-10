@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"crypto/subtle"
 	"net"
 	"net/http"
 	"net/url"
@@ -98,23 +97,16 @@ func (s *server) requestGuard(next http.Handler) http.Handler {
 }
 
 func (s *server) authenticate(next http.Handler) http.Handler {
-	if s.authPassword == "" {
-		return next
-	}
-
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Keep the health endpoint reachable for container healthchecks.
-		if r.Method == http.MethodGet && r.URL.Path == "/api/health" {
+		if r.URL.Path == "/api/auth" ||
+			(r.Method == http.MethodGet && r.URL.Path == "/api/health") ||
+			!strings.HasPrefix(r.URL.Path, "/api/") {
 			next.ServeHTTP(w, r)
 			return
 		}
-
-		user, password, ok := r.BasicAuth()
-		userOK := subtle.ConstantTimeCompare([]byte(user), []byte(s.authUser)) == 1
-		passwordOK := subtle.ConstantTimeCompare([]byte(password), []byte(s.authPassword)) == 1
-		if !ok || !userOK || !passwordOK {
-			w.Header().Set("WWW-Authenticate", `Basic realm="HAProxy WebUI", charset="UTF-8"`)
-			writeError(w, http.StatusUnauthorized, "Authentication required.")
+		w.Header().Set("Cache-Control", "no-store")
+		if !s.auth.authenticated(r) {
+			writeError(w, http.StatusUnauthorized, "Sign in to continue.")
 			return
 		}
 		next.ServeHTTP(w, r)

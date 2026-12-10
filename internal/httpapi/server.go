@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 
 	"haproxy-webui/internal/haproxy"
 )
@@ -21,7 +22,7 @@ type Manager interface {
 type Options struct {
 	WebDir       string
 	AllowedHosts []string
-	AuthUser     string
+	AuthDir      string
 	AuthPassword string
 }
 
@@ -30,17 +31,23 @@ type server struct {
 	webDir       string
 	logger       *slog.Logger
 	allowedHosts map[string]struct{}
-	authUser     string
-	authPassword string
+	auth         *passwordAuth
 }
 
 // New builds the HTTP handler. API routes are explicit; any other GET path is
 // treated as a static file with an index.html SPA fallback.
-func New(manager Manager, opts Options, logger *slog.Logger) http.Handler {
+func New(manager Manager, opts Options, logger *slog.Logger) (http.Handler, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
 
+	auth, err := newPasswordAuth(opts.AuthDir, opts.AuthPassword)
+	if err != nil {
+		return nil, err
+	}
+	if auth.setupToken != "" {
+		logger.Info("WebUI password setup required", "tokenFile", filepath.Join(opts.AuthDir, ".webui-setup-token"))
+	}
 	allowedHosts := make(map[string]struct{}, len(opts.AllowedHosts))
 	for _, host := range opts.AllowedHosts {
 		if normalized := normalizeHost(host); normalized != "" {
@@ -53,12 +60,13 @@ func New(manager Manager, opts Options, logger *slog.Logger) http.Handler {
 		webDir:       opts.WebDir,
 		logger:       logger,
 		allowedHosts: allowedHosts,
-		authUser:     opts.AuthUser,
-		authPassword: opts.AuthPassword,
+		auth:         auth,
 	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", s.handleHealth)
+	mux.HandleFunc("GET /api/auth", s.handleAuthStatus)
+	mux.HandleFunc("POST /api/auth", s.handleAuth)
 	mux.HandleFunc("GET /api/config", s.handleConfig)
 	mux.HandleFunc("GET /api/network", s.handleNetwork)
 	mux.HandleFunc("POST /api/validate", s.handleValidate)
@@ -67,5 +75,5 @@ func New(manager Manager, opts Options, logger *slog.Logger) http.Handler {
 	mux.HandleFunc("/api/", s.handleAPINotFound)
 	mux.HandleFunc("/", s.handleStatic)
 
-	return s.recoverer(s.loggerMiddleware(s.securityHeaders(s.requestGuard(s.authenticate(mux)))))
+	return s.recoverer(s.loggerMiddleware(s.securityHeaders(s.requestGuard(s.authenticate(mux))))), nil
 }

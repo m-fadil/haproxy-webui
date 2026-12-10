@@ -2,25 +2,16 @@ package config
 
 import "testing"
 
-func TestLoadRejectsPartialAuth(t *testing.T) {
-	t.Setenv("WEBUI_AUTH_USER", "admin")
-	t.Setenv("WEBUI_AUTH_PASSWORD", "")
-
-	if _, err := Load(); err == nil {
-		t.Fatal("expected an error when only the auth user is set")
-	}
-}
-
-func TestLoadAcceptsAuthPair(t *testing.T) {
-	t.Setenv("WEBUI_AUTH_USER", "admin")
-	t.Setenv("WEBUI_AUTH_PASSWORD", "secret")
-
-	cfg, err := Load()
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
-	if cfg.AuthUser != "admin" || cfg.AuthPassword != "secret" {
-		t.Fatalf("unexpected auth config: %+v", cfg)
+func TestLoadAcceptsPasswordOnly(t *testing.T) {
+	for _, password := range []string{"", "secret"} {
+		t.Setenv("WEBUI_AUTH_PASSWORD", password)
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("load: %v", err)
+		}
+		if cfg.AuthPassword != password {
+			t.Fatal("loaded password differs from the environment")
+		}
 	}
 }
 

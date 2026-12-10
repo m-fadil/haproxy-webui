@@ -51,7 +51,16 @@ func (s stubManager) Reload(context.Context) haproxy.Reload {
 func newTestHandler(t *testing.T, manager Manager) http.Handler {
 	t.Helper()
 
-	return newTestHandlerWithOptions(t, manager, Options{})
+	handler := newTestHandlerWithOptions(t, manager, Options{AuthPassword: "test-password"})
+	login := authRequest(handler, `{"password":"test-password"}`)
+	if login.Code != http.StatusNoContent {
+		t.Fatalf("login status = %d: %s", login.Code, login.Body)
+	}
+	session := login.Result().Cookies()[0]
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.AddCookie(session)
+		handler.ServeHTTP(w, r)
+	})
 }
 
 func newTestHandlerWithOptions(t *testing.T, manager Manager, opts Options) http.Handler {
@@ -67,11 +76,15 @@ func newTestHandlerWithOptions(t *testing.T, manager Manager, opts Options) http
 		opts.AllowedHosts = []string{"example.com"}
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return New(manager, opts, logger)
+	handler, err := New(manager, opts, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return handler
 }
 
 func TestHealth(t *testing.T) {
-	handler := newTestHandler(t, stubManager{meta: haproxy.Meta{ConfigPath: "/tmp/haproxy.cfg"}})
+	handler := newTestHandlerWithOptions(t, stubManager{meta: haproxy.Meta{ConfigPath: "/tmp/haproxy.cfg"}}, Options{AuthPassword: "secret"})
 	request := httptest.NewRequest(http.MethodGet, "/api/health", nil)
 	recorder := httptest.NewRecorder()
 
@@ -80,12 +93,8 @@ func TestHealth(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", recorder.Code)
 	}
-	var meta haproxy.Meta
-	if err := json.Unmarshal(recorder.Body.Bytes(), &meta); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if meta.ConfigPath != "/tmp/haproxy.cfg" {
-		t.Fatalf("configPath = %q", meta.ConfigPath)
+	if strings.TrimSpace(recorder.Body.String()) != `{"status":"ok"}` {
+		t.Fatalf("unexpected public health response: %s", recorder.Body)
 	}
 }
 
@@ -382,51 +391,86 @@ func TestLoopbackOriginAllowed(t *testing.T) {
 	}
 }
 
-func TestBasicAuth(t *testing.T) {
-	handler := newTestHandlerWithOptions(t, stubManager{}, Options{
-		AuthUser:     "admin",
-		AuthPassword: "secret",
-	})
+func authRequest(handler http.Handler, body string) *httptest.ResponseRecorder {
+	request := httptest.NewRequest(http.MethodPost, "/api/auth", strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	return recorder
+}
 
-	unauthorized := httptest.NewRequest(http.MethodGet, "/api/config", nil)
-	unauthorizedRecorder := httptest.NewRecorder()
-	handler.ServeHTTP(unauthorizedRecorder, unauthorized)
-	if unauthorizedRecorder.Code != http.StatusUnauthorized {
-		t.Fatalf("status = %d, want 401", unauthorizedRecorder.Code)
-	}
-	if unauthorizedRecorder.Header().Get("WWW-Authenticate") == "" {
-		t.Fatal("missing WWW-Authenticate header")
-	}
+func TestPasswordLogin(t *testing.T) {
+	handler := newTestHandlerWithOptions(t, stubManager{}, Options{AuthPassword: "secret"})
+	assertConfigStatus(t, handler, nil, http.StatusUnauthorized)
 
-	authorized := httptest.NewRequest(http.MethodGet, "/api/config", nil)
-	authorized.SetBasicAuth("admin", "secret")
-	authorizedRecorder := httptest.NewRecorder()
-	handler.ServeHTTP(authorizedRecorder, authorized)
-	if authorizedRecorder.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body=%s", authorizedRecorder.Code, authorizedRecorder.Body.String())
+	login := authRequest(handler, `{"password":"secret"}`)
+	cookies := login.Result().Cookies()
+	if login.Code != http.StatusNoContent || len(cookies) != 1 || !cookies[0].HttpOnly {
+		t.Fatalf("login status = %d, unexpected session cookie: %s", login.Code, login.Body)
 	}
+	assertConfigStatus(t, handler, cookies[0], http.StatusOK)
 
-	health := httptest.NewRequest(http.MethodGet, "/api/health", nil)
-	healthRecorder := httptest.NewRecorder()
-	handler.ServeHTTP(healthRecorder, health)
-	if healthRecorder.Code != http.StatusOK {
-		t.Fatalf("health status = %d, want 200", healthRecorder.Code)
+	tampered := *cookies[0]
+	tampered.Value += "0"
+	assertConfigStatus(t, handler, &tampered, http.StatusUnauthorized)
+
+	for i, want := range []int{http.StatusUnauthorized, http.StatusTooManyRequests} {
+		wrong := authRequest(handler, `{"password":"wrong"}`)
+		if wrong.Code != want {
+			t.Fatalf("wrong password attempt %d: status = %d, want %d", i+1, wrong.Code, want)
+		}
 	}
 }
 
-func TestBasicAuthRejectsWrongPassword(t *testing.T) {
-	handler := newTestHandlerWithOptions(t, stubManager{}, Options{
-		AuthUser:     "admin",
-		AuthPassword: "secret",
-	})
+func TestFirstLoginRequiresSetupAndPersistsPassword(t *testing.T) {
+	dir := t.TempDir()
+	opts := Options{AuthDir: dir}
+	handler := newTestHandlerWithOptions(t, stubManager{}, opts)
+	assertConfigStatus(t, handler, nil, http.StatusUnauthorized)
+	unauthorized := authRequest(handler, `{"password":"long-password-for-setup"}`)
+	if unauthorized.Code != http.StatusForbidden {
+		t.Fatalf("setup without token: status = %d", unauthorized.Code)
+	}
+	tokenPath := filepath.Join(dir, ".webui-setup-token")
+	token, err := os.ReadFile(tokenPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	short := authRequest(handler, `{"password":"short","setupToken":"`+strings.TrimSpace(string(token))+`"}`)
+	if short.Code != http.StatusBadRequest {
+		t.Fatalf("short setup password: status = %d", short.Code)
+	}
+	payload := `{"password":"long-password-for-setup","setupToken":"` + strings.TrimSpace(string(token)) + `"}`
+	setup := authRequest(handler, payload)
+	if setup.Code != http.StatusNoContent || len(setup.Result().Cookies()) != 1 {
+		t.Fatalf("setup status = %d: %s", setup.Code, setup.Body)
+	}
+	if _, err := os.Stat(tokenPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("spent setup token still exists: %v", err)
+	}
+	if replay := authRequest(handler, payload); replay.Code != http.StatusConflict {
+		t.Fatalf("token replay status = %d", replay.Code)
+	}
+
+	restarted := newTestHandlerWithOptions(t, stubManager{}, opts)
+	assertConfigStatus(t, restarted, setup.Result().Cookies()[0], http.StatusUnauthorized)
+	login := authRequest(restarted, `{"password":"long-password-for-setup"}`)
+	if login.Code != http.StatusNoContent || len(login.Result().Cookies()) != 1 {
+		t.Fatalf("persisted password login status = %d: %s", login.Code, login.Body)
+	}
+	assertConfigStatus(t, restarted, login.Result().Cookies()[0], http.StatusOK)
+}
+
+func assertConfigStatus(t *testing.T, handler http.Handler, session *http.Cookie, want int) {
+	t.Helper()
 	request := httptest.NewRequest(http.MethodGet, "/api/config", nil)
-	request.SetBasicAuth("admin", "wrong")
+	if session != nil {
+		request.AddCookie(session)
+	}
 	recorder := httptest.NewRecorder()
-
 	handler.ServeHTTP(recorder, request)
-
-	if recorder.Code != http.StatusUnauthorized {
-		t.Fatalf("status = %d, want 401", recorder.Code)
+	if recorder.Code != want {
+		t.Fatalf("config status = %d, want %d: %s", recorder.Code, want, recorder.Body)
 	}
 }
 
@@ -454,10 +498,14 @@ func TestWithinDir(t *testing.T) {
 func TestStaticMissingIndex(t *testing.T) {
 	webDir := t.TempDir()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	handler := New(stubManager{}, Options{
+	handler, err := New(stubManager{}, Options{
 		WebDir:       webDir,
 		AllowedHosts: []string{"example.com"},
+		AuthPassword: "secret",
 	}, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
 	request := httptest.NewRequest(http.MethodGet, "/", nil)
 	recorder := httptest.NewRecorder()
 

@@ -37,7 +37,7 @@ type reloadErrorResponse struct {
 }
 
 func (s *server) handleHealth(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, s.manager.Meta())
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 func (s *server) handleConfig(w http.ResponseWriter, _ *http.Request) {

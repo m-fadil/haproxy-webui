@@ -23,7 +23,6 @@ type Config struct {
 	ValidateTimeout time.Duration
 	ReloadTimeout   time.Duration
 	AllowedHosts    []string
-	AuthUser        string
 	AuthPassword    string
 }
 
@@ -69,12 +68,6 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
-	authUser := strings.TrimSpace(os.Getenv("WEBUI_AUTH_USER"))
-	authPassword := os.Getenv("WEBUI_AUTH_PASSWORD")
-	if (authUser == "") != (authPassword == "") {
-		return Config{}, errors.New("WEBUI_AUTH_USER and WEBUI_AUTH_PASSWORD must be set together")
-	}
-
 	return Config{
 		Host:            host,
 		Port:            port,
@@ -86,8 +79,7 @@ func Load() (Config, error) {
 		ValidateTimeout: validateTimeout,
 		ReloadTimeout:   reloadTimeout,
 		AllowedHosts:    envList("ALLOWED_HOSTS"),
-		AuthUser:        authUser,
-		AuthPassword:    authPassword,
+		AuthPassword:    os.Getenv("WEBUI_AUTH_PASSWORD"),
 	}, nil
 }
 

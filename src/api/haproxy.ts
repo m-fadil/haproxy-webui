@@ -7,6 +7,13 @@ import type {
   ValidationResponse,
 } from '@/types/haproxy'
 
+export const authRequiredEvent = 'webui:auth-required'
+
+export type AuthStatus = {
+  setupRequired: boolean
+  authenticated: boolean
+}
+
 export class ApiError extends Error {
   payload: ApiErrorPayload | null
 
@@ -39,6 +46,9 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   }
 
   if (!response.ok) {
+    if (response.status === 401 && url !== '/api/auth') {
+      window.dispatchEvent(new Event(authRequiredEvent))
+    }
     const errorPayload =
       payload && typeof payload === 'object'
         ? (payload as ApiErrorPayload)
@@ -50,6 +60,17 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   }
 
   return payload as T
+}
+
+export function getAuthStatus() {
+  return request<AuthStatus>('/api/auth')
+}
+
+export function submitPassword(password: string, setupToken?: string) {
+  return request<null>('/api/auth', {
+    method: 'POST',
+    body: JSON.stringify({ password, setupToken }),
+  })
 }
 
 export function getConfig() {

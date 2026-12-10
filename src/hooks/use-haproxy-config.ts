@@ -147,6 +147,7 @@ export function useHAProxyConfig() {
 
   return {
     content,
+    saved,
     setContent,
     meta,
     busy,

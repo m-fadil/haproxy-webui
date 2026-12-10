@@ -1,3 +1,5 @@
+import { useCallback, useEffect, useState } from 'react'
+import { authRequiredEvent, getAuthStatus, type AuthStatus } from '@/api/haproxy'
 import { ConfigEditor } from '@/components/haproxy/config-editor'
 import { ControlPanel } from '@/components/haproxy/control-panel'
 import { NetworkPanel } from '@/components/haproxy/network-panel'
@@ -5,10 +7,65 @@ import { OutputCard } from '@/components/haproxy/output-card'
 import { StatusPanel } from '@/components/haproxy/status-panel'
 import { AppFooter } from '@/components/layout/app-footer'
 import { AppHeader } from '@/components/layout/app-header'
+import { AuthScreen } from '@/components/layout/auth-screen'
+import { Button } from '@/components/ui/button'
 import { useHAProxyConfig } from '@/hooks/use-haproxy-config'
 import { useNetworkInfo } from '@/hooks/use-network-info'
 
 export default function App() {
+  const [auth, setAuth] = useState<AuthStatus | null>(null)
+  const [opened, setOpened] = useState(false)
+  const [error, setError] = useState('')
+
+  const refreshAuth = useCallback(async () => {
+    const status = await getAuthStatus()
+    setAuth(status)
+    setError('')
+    if (status.authenticated) setOpened(true)
+    return status
+  }, [])
+
+  const loadAuth = useCallback(() => {
+    void refreshAuth().catch((err: unknown) => {
+      setAuth(null)
+      setError(err instanceof Error ? err.message : String(err))
+    })
+  }, [refreshAuth])
+
+  useEffect(() => {
+    loadAuth()
+    window.addEventListener(authRequiredEvent, loadAuth)
+    return () => window.removeEventListener(authRequiredEvent, loadAuth)
+  }, [loadAuth])
+
+  return (
+    <>
+      {opened && <div hidden={!auth?.authenticated}><Workspace /></div>}
+      {auth && !auth.authenticated && (
+        <AuthScreen
+          key={String(auth.setupRequired)}
+          setupRequired={auth.setupRequired}
+          onAuthenticated={async () => {
+            const status = await refreshAuth()
+            if (!status.authenticated) throw new Error('Session cookie was not accepted.')
+          }}
+        />
+      )}
+      {!auth && (
+        <main className="grid min-h-dvh place-content-center gap-4 text-center">
+          {error ? (
+            <>
+              <p role="alert">{error}</p>
+              <Button onClick={loadAuth}>Retry</Button>
+            </>
+          ) : <p role="status">Checking session…</p>}
+        </main>
+      )}
+    </>
+  )
+}
+
+function Workspace() {
   const config = useHAProxyConfig()
   const network = useNetworkInfo()
 
@@ -37,6 +94,7 @@ export default function App() {
           <NetworkPanel info={network.info} error={network.error} />
           <ConfigEditor
             content={config.content}
+            saved={config.saved}
             configPath={config.meta?.configPath ?? null}
             configExists={config.meta?.configExists ?? null}
             dirty={config.dirty}

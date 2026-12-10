@@ -2,7 +2,7 @@
 
 Web UI for managing a single `haproxy.cfg` file: edit with a CodeMirror-based editor, normalize the file format, validate, apply, and reload HAProxy. A network panel shows the hostname, MagicDNS/tailnet name, and non-loopback interface addresses to use in `bind` and `server` directives.
 
-Phase 1 focuses on functionality: IDE-style raw editor, format checks, network info, validation, backup, atomic write, reload, and rollback. There is no diff viewer or config history in the UI yet; authentication is optional. See [CHANGELOG.md](CHANGELOG.md) for release notes.
+WebUI compares unsaved edits with the current file on disk. It does not store a separate draft or display config history. A password is required to use the editor and management API.
 
 ## Stack
 
@@ -126,20 +126,13 @@ The workflow fails when the tag and `package.json` version differ.
 
 ## Docker
 
-Compose pulls the published image:
-
-```bash
-cp .env.example .env
-# fill in TS_AUTHKEY
-docker compose up -d
-```
-
-The default image is `ghcr.io/m-fadil/haproxy-webui:0.2.0`; override it with `HAPROXY_WEBUI_IMAGE` to pin another release tag. If the GHCR package is private, run `docker login ghcr.io` first or make the package public in the repository settings.
-
-Build locally from source instead:
+Compose uses a prebuilt image and does not build the WebUI. Set `HAPROXY_WEBUI_IMAGE` to a compatible published tag and run `docker compose pull webui`, or build the default `haproxy-webui:local` separately:
 
 ```bash
 docker build -t haproxy-webui:local .
+cp .env.example .env
+# fill in TS_AUTHKEY
+docker compose up -d
 ```
 
 - `tailscale` owns the network namespace.
@@ -149,7 +142,10 @@ docker build -t haproxy-webui:local .
 - The `haproxy-run` volume carries the master CLI socket; HAProxy writes the socket, webui sends `reload`.
 - The webui entrypoint seeds the initial config from `examples/haproxy.cfg` when the volume is empty, then drops to UID 1000/GID 99.
 - The final image is based on `haproxy:3.0-alpine` so the HAProxy binary for `haproxy -c` is always available.
-- The stack publishes the UI to your tailnet; without Basic Auth it is unauthenticated. Restrict it with Tailscale ACLs, or set `WEBUI_AUTH_USER`/`WEBUI_AUTH_PASSWORD` in `.env` to enable Basic Auth.
+- If `WEBUI_AUTH_PASSWORD` is empty on first startup, read the one-time setup token with `docker compose exec webui cat /config/.webui-setup-token` and use it to create a password in the browser.
+  The password hash stays in the data volume; setup is not repeated on restart.
+
+The example keeps its loopback backend for local development and includes a MagicDNS resolver and a sample Tailnet `server` line. Use `resolvers tailnet_dns init-addr none` on Tailnet backends so HAProxy can start while DNS is unavailable and resolve them later. This does not fix a `bind` address that does not exist yet. The image seeds the example only when `haproxy.cfg` is missing; update existing Tailnet `server` lines through the editor.
 
 For local testing without Tailscale, use a separate Compose file that replaces the `tailscale` service with a simple netns owner and publishes port `9000`.
 
@@ -168,10 +164,9 @@ For local testing without Tailscale, use a separate Compose file that replaces t
 | `HAPROXY_VALIDATE_TIMEOUT_MS` | `10000` | Validation timeout |
 | `VITE_API_TARGET` | `http://127.0.0.1:3001` | Vite proxy target |
 | `ALLOWED_HOSTS` | empty | Extra allowed `Host` values, comma-separated |
-| `WEBUI_AUTH_USER` | empty | Optional HTTP Basic Auth user |
-| `WEBUI_AUTH_PASSWORD` | empty | Optional HTTP Basic Auth password |
+| `WEBUI_AUTH_PASSWORD` | empty | Login password. If empty, use the stored password or complete first-time setup. |
 
-The API always allows `localhost`, loopback IPs, and `*.ts.net` hostnames. Add other hostnames (LAN IPs, reverse-proxy names) to `ALLOWED_HOSTS`. Set both `WEBUI_AUTH_USER` and `WEBUI_AUTH_PASSWORD` to require HTTP Basic Auth; setting only one is a startup error.
+The API always allows `localhost`, loopback IPs, and `*.ts.net` hostnames. Add other hostnames (LAN IPs, reverse-proxy names) to `ALLOWED_HOSTS`.
 
 Use absolute paths in the HAProxy config. Validation runs in the config directory, while HAProxy in the container may run from a different directory.
 
@@ -222,14 +217,16 @@ That stack does not expose the master CLI yet; add `-S` and the socket volume fi
 
 | Method | Path | Function |
 |---|---|---|
-| `GET` | `/api/health` | Status of paths, binary, and socket |
+| `GET` | `/api/health` | Public WebUI liveness check |
+| `GET` | `/api/auth` | Session and initial setup status |
+| `POST` | `/api/auth` | Sign in with `{ "password": "..." }`; include `setupToken` only for first-time setup |
 | `GET` | `/api/config` | Current config contents |
 | `GET` | `/api/network` | Hostname, interface addresses, and MagicDNS/tailnet name |
 | `POST` | `/api/validate` | Validate `{ "content": "..." }` |
 | `POST` | `/api/apply` | Validate, back up, write, reload |
 | `POST` | `/api/reload` | Reload without changing the config |
 
-`POST` endpoints require `Content-Type: application/json`; larger-than-2 MiB bodies are rejected with `413`. When Basic Auth is enabled, `/api/health` stays unauthenticated for container healthchecks.
+Configuration requests with bodies use `Content-Type: application/json` and a 2 MiB limit. Authentication uses a session cookie. Only health and authentication endpoints are accessible without a session.
 
 ## shadcn and tokens
 
@@ -244,23 +241,18 @@ npx shadcn@latest add dialog table
 
 ## Security
 
-Phase 1 has no authentication by default. Set `WEBUI_AUTH_USER` and `WEBUI_AUTH_PASSWORD` to require HTTP Basic Auth, or add auth in a reverse proxy. The backend only listens on `127.0.0.1` unless configured otherwise.
+Login requires a password; there is no username. An environment password takes precedence over a password created in the UI. If neither exists, first-time setup requires the token file printed by the server at startup. The backend only listens on `127.0.0.1` unless configured otherwise.
 
 Requests are rejected when the `Host` header is not loopback, `*.ts.net`, or listed in `ALLOWED_HOSTS`, and cross-site unsafe requests are rejected. This blocks DNS rebinding and CSRF; it does not replace authentication.
 
 Do not expose the UI to a public network. If it must be reachable over Tailscale or another network:
 
-- enable Basic Auth or add auth in a reverse proxy;
 - restrict access with Tailscale ACLs;
 - use HTTPS;
 - do not grant access to the Docker socket.
 
-Anyone who can open an unauthenticated UI can change the proxy config and reload HAProxy.
-
 ## Phase 1 limitations
 
 - Raw editor only; no full structured form for every HAProxy directive yet.
-- No diff viewer, UI history, or multi-file config yet.
-- Authentication is optional HTTP Basic Auth; no audit log yet.
+- No persistent drafts, UI history, multi-file config, or audit log.
 - Reload only through the master CLI; no `kill -USR2` fallback yet.
-- The Go backend and UI have not been tested against a real HAProxy; tests use a fake binary/socket.

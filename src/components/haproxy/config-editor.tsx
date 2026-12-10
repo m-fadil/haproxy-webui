@@ -1,4 +1,5 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
+import { createTwoFilesPatch } from 'diff'
 import {
   AlertTriangleIcon,
   SaveIcon,
@@ -22,6 +23,7 @@ import { CodeEditor } from './code-editor'
 
 type ConfigEditorProps = {
   content: string
+  saved: string
   configPath: string | null
   configExists: boolean | null
   dirty: boolean
@@ -33,6 +35,7 @@ type ConfigEditorProps = {
 
 export function ConfigEditor({
   content,
+  saved,
   configPath,
   configExists,
   dirty,
@@ -42,6 +45,14 @@ export function ConfigEditor({
   onApply,
 }: ConfigEditorProps) {
   const issues = useMemo(() => findFormatIssues(content), [content])
+  const [showDiff, setShowDiff] = useState(false)
+  const patch = useMemo(() => {
+    if (!showDiff || !dirty) return null
+    return createTwoFilesPatch(
+      'haproxy.cfg (on disk)', 'haproxy.cfg (editor)', saved, content, '', '',
+      { timeout: 100 },
+    )
+  }, [showDiff, dirty, saved, content])
 
   const format = () => {
     const formatted = formatConfig(content)
@@ -66,6 +77,17 @@ export function ConfigEditor({
             >
               <Wand2Icon data-icon="inline-start" />
               Format
+            </Button>
+          )}
+          {dirty && (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              aria-expanded={showDiff}
+              onClick={() => setShowDiff(!showDiff)}
+            >
+              {showDiff ? 'Hide diff' : 'Diff'}
             </Button>
           )}
           {dirty && (
@@ -99,6 +121,12 @@ export function ConfigEditor({
               HAProxy.
             </AlertDescription>
           </Alert>
+        )}
+
+        {showDiff && dirty && (
+          <pre aria-label="Config diff" className="max-h-80 overflow-auto rounded-md border p-3 text-xs">
+            {patch ?? 'Too many changes to display the diff.'}
+          </pre>
         )}
 
         <div className="relative min-w-0">

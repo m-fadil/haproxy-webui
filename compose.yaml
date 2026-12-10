@@ -20,12 +20,11 @@ services:
       - NET_ADMIN
 
   webui:
-    image: ${HAPROXY_WEBUI_IMAGE:-ghcr.io/m-fadil/haproxy-webui:0.2.0}
+    image: ${HAPROXY_WEBUI_IMAGE:-haproxy-webui:local}
     container_name: tailscale-haproxy-webui
     restart: unless-stopped
     network_mode: service:tailscale
     environment:
-      WEBUI_AUTH_USER: ${WEBUI_AUTH_USER:-}
       WEBUI_AUTH_PASSWORD: ${WEBUI_AUTH_PASSWORD:-}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}
     depends_on:
@@ -44,8 +43,8 @@ services:
   haproxy:
     image: haproxy:3.0-alpine
     container_name: tailscale-haproxy
-    # No restart: startup fails while tailnet hosts in the config are unresolved,
-    # so a restart loop would spin until Tailscale joins. Start it manually after.
+    # Backend DNS can be deferred with resolvers / init-addr none. A bind
+    # to a specific Tailnet IP still requires that IP to exist at startup.
     restart: "no"
     network_mode: service:tailscale
     depends_on:
