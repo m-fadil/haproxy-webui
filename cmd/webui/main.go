@@ -36,16 +36,12 @@ func main() {
 		ReloadTimeout:   cfg.ReloadTimeout,
 	})
 
-	handler, err := httpapi.New(manager, httpapi.Options{
+	handler := httpapi.New(manager, httpapi.Options{
 		WebDir:       cfg.WebDir,
 		AllowedHosts: cfg.AllowedHosts,
 		AuthDir:      filepath.Dir(cfg.HAProxyConfig),
 		AuthPassword: cfg.AuthPassword,
 	}, logger)
-	if err != nil {
-		logger.Error("initialize WebUI authentication", "error", err)
-		os.Exit(1)
-	}
 
 	server := &http.Server{
 		Addr:              cfg.Addr(),

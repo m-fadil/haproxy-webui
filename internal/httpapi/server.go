@@ -4,7 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"path/filepath"
 
 	"haproxy-webui/internal/haproxy"
 )
@@ -36,17 +35,16 @@ type server struct {
 
 // New builds the HTTP handler. API routes are explicit; any other GET path is
 // treated as a static file with an index.html SPA fallback.
-func New(manager Manager, opts Options, logger *slog.Logger) (http.Handler, error) {
+func New(manager Manager, opts Options, logger *slog.Logger) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
 
-	auth, err := newPasswordAuth(opts.AuthDir, opts.AuthPassword)
-	if err != nil {
-		return nil, err
-	}
-	if auth.setupToken != "" {
-		logger.Info("WebUI password setup required", "tokenFile", filepath.Join(opts.AuthDir, ".webui-setup-token"))
+	auth := newPasswordAuth(opts.AuthDir, opts.AuthPassword)
+	if auth.initErr != nil {
+		logger.Error("initialize WebUI authentication", "error", auth.initErr)
+	} else if auth.stored == nil {
+		logger.Info("WebUI password setup required")
 	}
 	allowedHosts := make(map[string]struct{}, len(opts.AllowedHosts))
 	for _, host := range opts.AllowedHosts {
@@ -67,6 +65,8 @@ func New(manager Manager, opts Options, logger *slog.Logger) (http.Handler, erro
 	mux.HandleFunc("GET /api/health", s.handleHealth)
 	mux.HandleFunc("GET /api/auth", s.handleAuthStatus)
 	mux.HandleFunc("POST /api/auth", s.handleAuth)
+	mux.HandleFunc("POST /api/auth/setup", s.handleSetup)
+	mux.HandleFunc("POST /api/auth/password", s.handleChangePassword)
 	mux.HandleFunc("GET /api/config", s.handleConfig)
 	mux.HandleFunc("GET /api/network", s.handleNetwork)
 	mux.HandleFunc("POST /api/validate", s.handleValidate)
@@ -75,5 +75,5 @@ func New(manager Manager, opts Options, logger *slog.Logger) (http.Handler, erro
 	mux.HandleFunc("/api/", s.handleAPINotFound)
 	mux.HandleFunc("/", s.handleStatic)
 
-	return s.recoverer(s.loggerMiddleware(s.securityHeaders(s.requestGuard(s.authenticate(mux))))), nil
+	return s.recoverer(s.loggerMiddleware(s.securityHeaders(s.requestGuard(s.authenticate(mux)))))
 }

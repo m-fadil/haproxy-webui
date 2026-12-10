@@ -1,7 +1,8 @@
 import { FileCode2Icon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
+import { PasswordSettings } from './password-settings'
 
-export function AppHeader({ dirty }: { dirty: boolean }) {
+export function AppHeader({ dirty, authenticated }: { dirty: boolean; authenticated: boolean }) {
   return (
     <header className="border-b border-border/60">
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3">
@@ -16,9 +17,12 @@ export function AppHeader({ dirty }: { dirty: boolean }) {
             </p>
           </div>
         </div>
-        <Badge variant={dirty ? 'outline' : 'secondary'}>
-          {dirty ? 'Not applied' : 'Saved'}
-        </Badge>
+        <div className="flex items-center gap-2">
+          <Badge variant={dirty ? 'outline' : 'secondary'}>
+            {dirty ? 'Not applied' : 'Saved'}
+          </Badge>
+          {authenticated && <PasswordSettings />}
+        </div>
       </div>
     </header>
   )

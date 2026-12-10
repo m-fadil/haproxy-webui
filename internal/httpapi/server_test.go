@@ -52,7 +52,7 @@ func newTestHandler(t *testing.T, manager Manager) http.Handler {
 	t.Helper()
 
 	handler := newTestHandlerWithOptions(t, manager, Options{AuthPassword: "test-password"})
-	login := authRequest(handler, `{"password":"test-password"}`)
+	login := authRequest(handler, "/api/auth", `{"password":"test-password"}`, nil)
 	if login.Code != http.StatusNoContent {
 		t.Fatalf("login status = %d: %s", login.Code, login.Body)
 	}
@@ -75,12 +75,11 @@ func newTestHandlerWithOptions(t *testing.T, manager Manager, opts Options) http
 		// httptest.NewRequest uses example.com as the default Host header.
 		opts.AllowedHosts = []string{"example.com"}
 	}
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	handler, err := New(manager, opts, logger)
-	if err != nil {
-		t.Fatal(err)
+	if opts.AuthDir == "" {
+		opts.AuthDir = t.TempDir()
 	}
-	return handler
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	return New(manager, opts, logger)
 }
 
 func TestHealth(t *testing.T) {
@@ -391,89 +390,6 @@ func TestLoopbackOriginAllowed(t *testing.T) {
 	}
 }
 
-func authRequest(handler http.Handler, body string) *httptest.ResponseRecorder {
-	request := httptest.NewRequest(http.MethodPost, "/api/auth", strings.NewReader(body))
-	request.Header.Set("Content-Type", "application/json")
-	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, request)
-	return recorder
-}
-
-func TestPasswordLogin(t *testing.T) {
-	handler := newTestHandlerWithOptions(t, stubManager{}, Options{AuthPassword: "secret"})
-	assertConfigStatus(t, handler, nil, http.StatusUnauthorized)
-
-	login := authRequest(handler, `{"password":"secret"}`)
-	cookies := login.Result().Cookies()
-	if login.Code != http.StatusNoContent || len(cookies) != 1 || !cookies[0].HttpOnly {
-		t.Fatalf("login status = %d, unexpected session cookie: %s", login.Code, login.Body)
-	}
-	assertConfigStatus(t, handler, cookies[0], http.StatusOK)
-
-	tampered := *cookies[0]
-	tampered.Value += "0"
-	assertConfigStatus(t, handler, &tampered, http.StatusUnauthorized)
-
-	for i, want := range []int{http.StatusUnauthorized, http.StatusTooManyRequests} {
-		wrong := authRequest(handler, `{"password":"wrong"}`)
-		if wrong.Code != want {
-			t.Fatalf("wrong password attempt %d: status = %d, want %d", i+1, wrong.Code, want)
-		}
-	}
-}
-
-func TestFirstLoginRequiresSetupAndPersistsPassword(t *testing.T) {
-	dir := t.TempDir()
-	opts := Options{AuthDir: dir}
-	handler := newTestHandlerWithOptions(t, stubManager{}, opts)
-	assertConfigStatus(t, handler, nil, http.StatusUnauthorized)
-	unauthorized := authRequest(handler, `{"password":"long-password-for-setup"}`)
-	if unauthorized.Code != http.StatusForbidden {
-		t.Fatalf("setup without token: status = %d", unauthorized.Code)
-	}
-	tokenPath := filepath.Join(dir, ".webui-setup-token")
-	token, err := os.ReadFile(tokenPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	short := authRequest(handler, `{"password":"short","setupToken":"`+strings.TrimSpace(string(token))+`"}`)
-	if short.Code != http.StatusBadRequest {
-		t.Fatalf("short setup password: status = %d", short.Code)
-	}
-	payload := `{"password":"long-password-for-setup","setupToken":"` + strings.TrimSpace(string(token)) + `"}`
-	setup := authRequest(handler, payload)
-	if setup.Code != http.StatusNoContent || len(setup.Result().Cookies()) != 1 {
-		t.Fatalf("setup status = %d: %s", setup.Code, setup.Body)
-	}
-	if _, err := os.Stat(tokenPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("spent setup token still exists: %v", err)
-	}
-	if replay := authRequest(handler, payload); replay.Code != http.StatusConflict {
-		t.Fatalf("token replay status = %d", replay.Code)
-	}
-
-	restarted := newTestHandlerWithOptions(t, stubManager{}, opts)
-	assertConfigStatus(t, restarted, setup.Result().Cookies()[0], http.StatusUnauthorized)
-	login := authRequest(restarted, `{"password":"long-password-for-setup"}`)
-	if login.Code != http.StatusNoContent || len(login.Result().Cookies()) != 1 {
-		t.Fatalf("persisted password login status = %d: %s", login.Code, login.Body)
-	}
-	assertConfigStatus(t, restarted, login.Result().Cookies()[0], http.StatusOK)
-}
-
-func assertConfigStatus(t *testing.T, handler http.Handler, session *http.Cookie, want int) {
-	t.Helper()
-	request := httptest.NewRequest(http.MethodGet, "/api/config", nil)
-	if session != nil {
-		request.AddCookie(session)
-	}
-	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, request)
-	if recorder.Code != want {
-		t.Fatalf("config status = %d, want %d: %s", recorder.Code, want, recorder.Body)
-	}
-}
-
 func TestWithinDir(t *testing.T) {
 	webDir := filepath.Join(string(os.PathSeparator), "srv", "web")
 	cases := []struct {
@@ -498,14 +414,11 @@ func TestWithinDir(t *testing.T) {
 func TestStaticMissingIndex(t *testing.T) {
 	webDir := t.TempDir()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	handler, err := New(stubManager{}, Options{
+	handler := New(stubManager{}, Options{
 		WebDir:       webDir,
 		AllowedHosts: []string{"example.com"},
-		AuthPassword: "secret",
+		AuthDir:      t.TempDir(),
 	}, logger)
-	if err != nil {
-		t.Fatal(err)
-	}
 	request := httptest.NewRequest(http.MethodGet, "/", nil)
 	recorder := httptest.NewRecorder()
 

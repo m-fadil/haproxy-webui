@@ -55,5 +55,6 @@ jobs:
           done
 
           jq -e '.status == "ok"' /tmp/health.json
-          docker exec -u app haproxy-webui-ci sh -ec 'test -f /config/haproxy.cfg && test -s /config/.webui-setup-token'
+          docker exec -u app haproxy-webui-ci test -f /config/haproxy.cfg
+          docker exec haproxy-webui-ci wget -qO- http://127.0.0.1:9000/api/auth | jq -e '.setupRequired and (.authenticated | not)'
           docker logs haproxy-webui-ci

@@ -1,14 +1,13 @@
 import { useState, type FormEvent } from 'react'
-import { submitPassword } from '@/api/haproxy'
+import { setupPassword, submitPassword } from '@/api/haproxy'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { PasswordField } from './password-field'
 
 type AuthScreenProps = {
   setupRequired: boolean
   onAuthenticated: () => Promise<void>
 }
-
-const inputClass = 'h-9 w-full rounded-md border bg-background px-3'
 
 export function AuthScreen({ setupRequired, onAuthenticated }: AuthScreenProps) {
   const [busy, setBusy] = useState(false)
@@ -18,11 +17,14 @@ export function AuthScreen({ setupRequired, onAuthenticated }: AuthScreenProps) 
     event.preventDefault()
     const data = new FormData(event.currentTarget)
     const password = String(data.get('password') ?? '')
-    const setupToken = setupRequired ? String(data.get('setupToken') ?? '').trim() : undefined
     setBusy(true)
     setError('')
     try {
-      await submitPassword(password, setupToken)
+      if (setupRequired) {
+        await setupPassword(password, String(data.get('confirmPassword') ?? ''))
+      } else {
+        await submitPassword(password)
+      }
       await onAuthenticated()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -36,33 +38,13 @@ export function AuthScreen({ setupRequired, onAuthenticated }: AuthScreenProps) 
       <Card className="w-full max-w-md">
         <CardHeader>
           <CardTitle>{setupRequired ? 'Create WebUI password' : 'Sign in to HAProxy WebUI'}</CardTitle>
-          {setupRequired && (
-            <CardDescription>
-              Read the setup token from the file shown in the server logs. In Docker Compose,
-              run <code>docker compose exec webui cat /config/.webui-setup-token</code>.
-            </CardDescription>
-          )}
         </CardHeader>
         <CardContent>
           <form className="flex flex-col gap-4" onSubmit={submit}>
+            <PasswordField label="Password" name="password" newPassword={setupRequired} />
             {setupRequired && (
-              <label className="grid gap-1 text-sm">
-                Setup token
-                <input className={inputClass} name="setupToken" autoComplete="off" required />
-              </label>
+              <PasswordField label="Repeat password" name="confirmPassword" newPassword />
             )}
-            <label className="grid gap-1 text-sm">
-              Password
-              <input
-                className={inputClass}
-                name="password"
-                type="password"
-                autoComplete={setupRequired ? 'new-password' : 'current-password'}
-                minLength={setupRequired ? 12 : undefined}
-                maxLength={1024}
-                required
-              />
-            </label>
             {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
             <Button type="submit" disabled={busy}>
               {setupRequired ? 'Create password' : 'Sign in'}

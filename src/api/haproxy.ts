@@ -46,7 +46,10 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   }
 
   if (!response.ok) {
-    if (response.status === 401 && url !== '/api/auth') {
+    if (
+      (response.status === 401 && url !== '/api/auth') ||
+      (response.status === 409 && (url === '/api/auth' || url === '/api/auth/setup'))
+    ) {
       window.dispatchEvent(new Event(authRequiredEvent))
     }
     const errorPayload =
@@ -66,10 +69,24 @@ export function getAuthStatus() {
   return request<AuthStatus>('/api/auth')
 }
 
-export function submitPassword(password: string, setupToken?: string) {
+export function submitPassword(password: string) {
   return request<null>('/api/auth', {
     method: 'POST',
-    body: JSON.stringify({ password, setupToken }),
+    body: JSON.stringify({ password }),
+  })
+}
+
+export function setupPassword(password: string, confirmPassword: string) {
+  return request<null>('/api/auth/setup', {
+    method: 'POST',
+    body: JSON.stringify({ password, confirmPassword }),
+  })
+}
+
+export function changePassword(currentPassword: string, password: string, confirmPassword: string) {
+  return request<null>('/api/auth/password', {
+    method: 'POST',
+    body: JSON.stringify({ currentPassword, password, confirmPassword }),
   })
 }
 

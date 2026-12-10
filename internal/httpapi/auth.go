@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"net/http"
 	"os"
@@ -17,69 +18,83 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
-	sessionCookie = "haproxy_webui_session"
-	sessionTTL    = 8 * time.Hour
-	saltSize      = 16
-	keySize       = 32
-	maxPassword   = 1024
+	passwordFile    = ".webui-password"
+	passwordVersion = 1
+	sessionCookie   = "haproxy_webui_session"
+	sessionTTL      = 8 * time.Hour
+	saltSize        = 16
+	keySize         = 32
+	maxPassword     = 1024
 )
 
 type passwordAuth struct {
-	dir, setupToken string
-	configured      [sha256.Size]byte
-	envPassword     bool
-	stored          []byte // Random salt followed by the derived key.
-	sessionKey      [keySize]byte
-	mu              sync.Mutex // Serializes first setup and password attempts.
-	retryAt         time.Time
+	dir        string
+	initErr    error // Immutable after startup; failed storage must never open setup.
+	mu         sync.Mutex
+	stored     []byte // Version, random salt, derived key; nil only before setup.
+	sessionKey [keySize]byte
+	retryAt    time.Time
 }
 
-func newPasswordAuth(dir, password string) (*passwordAuth, error) {
+func newPasswordAuth(dir, password string) *passwordAuth {
 	a := &passwordAuth{dir: dir}
 	rand.Read(a.sessionKey[:])
-	if password != "" {
-		if len(password) > maxPassword {
-			return nil, errors.New("WEBUI_AUTH_PASSWORD exceeds 1024 bytes")
-		}
-		a.envPassword = true
-		a.configured = sha256.Sum256([]byte(password))
-		return a, nil
-	}
-
-	stored, err := os.ReadFile(filepath.Join(dir, ".webui-password"))
-	if err == nil {
-		if len(stored) != saltSize+keySize {
-			return nil, errors.New("invalid stored WebUI password hash")
-		}
-		a.stored = stored
-		return a, nil
-	}
-	if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
-	}
-	a.setupToken = rand.Text()
-	if err := writePrivate(dir, ".webui-setup-token", []byte(a.setupToken+"\n")); err != nil {
-		return nil, err
-	}
-	return a, nil
+	a.initErr = a.load(password)
+	return a
 }
 
-// writePrivate publishes a complete credential file with mode 0600.
-func writePrivate(dir, name string, data []byte) error {
-	file, err := os.CreateTemp(dir, ".webui-auth-*")
+func (a *passwordAuth) load(password string) error {
+	path := filepath.Join(a.dir, passwordFile)
+	stored, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		switch {
+		case len(stored) == 1+saltSize+keySize && stored[0] == passwordVersion:
+			a.stored = stored
+			return nil
+		case len(stored) == saltSize+keySize:
+			// Before versioning, an environment password took precedence over this hash.
+			if password == "" {
+				return a.save(append([]byte{passwordVersion}, stored...))
+			}
+		default:
+			return errors.New("invalid stored WebUI password hash")
+		}
+	case errors.Is(err, os.ErrNotExist):
+		// A dangling link is a storage error, not an uninitialized installation.
+		if _, statErr := os.Lstat(path); !errors.Is(statErr, os.ErrNotExist) {
+			return err
+		}
+		if err := os.MkdirAll(a.dir, 0o700); err != nil {
+			return err
+		}
+		if password == "" {
+			return nil
+		}
+	default:
+		return err
+	}
+
+	if len(password) > maxPassword {
+		return errors.New("WEBUI_AUTH_PASSWORD exceeds 1024 bytes")
+	}
+	return a.save(newPasswordRecord(password))
+}
+
+// save is called during startup or under mu. Publish to disk before changing
+// the in-memory hash or invalidating sessions.
+func (a *passwordAuth) save(stored []byte) error {
+	file, err := os.CreateTemp(a.dir, ".webui-auth-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(file.Name())
 	defer file.Close()
-	if _, err := file.Write(data); err != nil {
+	if _, err := file.Write(stored); err != nil {
 		return err
 	}
 	if err := file.Sync(); err != nil {
@@ -88,7 +103,18 @@ func writePrivate(dir, name string, data []byte) error {
 	if err := file.Close(); err != nil {
 		return err
 	}
-	return os.Rename(file.Name(), filepath.Join(dir, name))
+	if err := os.Rename(file.Name(), filepath.Join(a.dir, passwordFile)); err != nil {
+		return err
+	}
+	a.stored = stored
+	return nil
+}
+
+func newPasswordRecord(password string) []byte {
+	stored := make([]byte, 1+saltSize, 1+saltSize+keySize)
+	stored[0] = passwordVersion
+	rand.Read(stored[1:])
+	return append(stored, passwordKey(password, stored[1:])...)
 }
 
 func passwordKey(password string, salt []byte) []byte {
@@ -99,85 +125,145 @@ func passwordKey(password string, salt []byte) []byte {
 	return key
 }
 
-func (s *server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	s.auth.mu.Lock()
-	setup := s.auth.setupToken != ""
-	s.auth.mu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]bool{
-		"setupRequired": setup,
-		"authenticated": s.auth.authenticated(r),
-	})
+type newPasswordInput struct {
+	Password        string `json:"password"`
+	ConfirmPassword string `json:"confirmPassword"`
 }
 
-func (s *server) handleAuth(w http.ResponseWriter, r *http.Request) {
+func (input newPasswordInput) valid(w http.ResponseWriter) bool {
+	if len(input.Password) > maxPassword || utf8.RuneCountInString(input.Password) < 12 {
+		writeError(w, http.StatusBadRequest, "Choose a password of at least 12 characters and at most 1024 bytes.")
+		return false
+	}
+	if input.Password != input.ConfirmPassword {
+		writeError(w, http.StatusBadRequest, "Passwords do not match.")
+		return false
+	}
+	return true
+}
+
+func (s *server) authAvailable(w http.ResponseWriter) bool {
 	w.Header().Set("Cache-Control", "no-store")
+	if s.auth.initErr != nil {
+		writeError(w, http.StatusServiceUnavailable, "Password storage is unavailable. Check the server logs and restart after fixing it.")
+		return false
+	}
+	return true
+}
+
+func decodeAuth(w http.ResponseWriter, r *http.Request, input any) bool {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
 		writeError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json.")
-		return
+		return false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
-	var input struct {
-		Password   string `json:"password"`
-		SetupToken string `json:"setupToken"`
-	}
-	decoder := json.NewDecoder(r.Body)
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 24<<10))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&input); err != nil || len(input.Password) == 0 || len(input.Password) > maxPassword {
-		writeError(w, http.StatusBadRequest, "Provide a password of 1–1024 bytes.")
+	if err := decoder.Decode(input); err != nil || decoder.Decode(new(json.RawMessage)) != io.EOF {
+		writeError(w, http.StatusBadRequest, "Invalid password request.")
+		return false
+	}
+	return true
+}
+
+func (s *server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
+	if !s.authAvailable(w) {
 		return
 	}
+	a := s.auth
+	a.mu.Lock()
+	setup, authenticated := a.stored == nil, a.sessionValid(r)
+	a.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]bool{"setupRequired": setup, "authenticated": authenticated})
+}
 
+func (s *server) handleSetup(w http.ResponseWriter, r *http.Request) {
+	var input newPasswordInput
+	if !s.authAvailable(w) || !decodeAuth(w, r, &input) || !input.valid(w) {
+		return
+	}
 	a := s.auth
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.setupToken != "" {
-		if !hmac.Equal([]byte(input.SetupToken), []byte(a.setupToken)) {
-			writeError(w, http.StatusForbidden, "A valid setup token is required.")
-			return
-		}
-		if len([]rune(input.Password)) < 12 {
-			writeError(w, http.StatusBadRequest, "Choose a password of at least 12 characters.")
-			return
-		}
-		stored := make([]byte, saltSize, saltSize+keySize)
-		rand.Read(stored)
-		stored = append(stored, passwordKey(input.Password, stored)...)
-		if err := writePrivate(a.dir, ".webui-password", stored); err != nil {
-			s.logger.Error("save WebUI password", "error", err)
-			writeError(w, http.StatusInternalServerError, "Could not save password.")
-			return
-		}
-		a.stored = stored
-		a.setupToken = ""
-		if err := os.Remove(filepath.Join(a.dir, ".webui-setup-token")); err != nil && !errors.Is(err, os.ErrNotExist) {
-			s.logger.Warn("remove spent WebUI setup token", "error", err)
-		}
-	} else {
-		if input.SetupToken != "" {
-			writeError(w, http.StatusConflict, "Setup is already complete. Sign in with your password.")
-			return
-		}
-		if time.Now().Before(a.retryAt) {
-			w.Header().Set("Retry-After", "1")
-			writeError(w, http.StatusTooManyRequests, "Wait a second before trying again.")
-			return
-		}
-		var valid bool
-		if a.envPassword {
-			key := sha256.Sum256([]byte(input.Password))
-			valid = hmac.Equal(key[:], a.configured[:])
-		} else {
-			valid = hmac.Equal(passwordKey(input.Password, a.stored[:saltSize]), a.stored[saltSize:])
-		}
-		if !valid {
-			a.retryAt = time.Now().Add(time.Second)
-			writeError(w, http.StatusUnauthorized, "Incorrect password.")
-			return
-		}
+	if a.stored != nil {
+		writeError(w, http.StatusConflict, "Setup is already complete. Sign in with your password.")
+		return
 	}
+	s.savePassword(w, r, input.Password)
+}
 
+func (s *server) handleAuth(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Password string `json:"password"`
+	}
+	if !s.authAvailable(w) || !decodeAuth(w, r, &input) {
+		return
+	}
+	a := s.auth
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.stored == nil {
+		writeError(w, http.StatusConflict, "Set up a password before signing in.")
+		return
+	}
+	if a.checkPassword(w, input.Password, http.StatusUnauthorized, "Incorrect password.") {
+		a.issueSession(w, r)
+	}
+}
+
+func (s *server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		CurrentPassword string `json:"currentPassword"`
+		newPasswordInput
+	}
+	if !decodeAuth(w, r, &input) || !input.valid(w) {
+		return
+	}
+	a := s.auth
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	// A concurrent password change may have invalidated the session since middleware ran.
+	if !a.sessionValid(r) {
+		writeError(w, http.StatusUnauthorized, "Sign in to continue.")
+		return
+	}
+	if a.checkPassword(w, input.CurrentPassword, http.StatusForbidden, "Incorrect current password.") {
+		s.savePassword(w, r, input.Password)
+	}
+}
+
+// checkPassword and issueSession require mu. Login and password changes share
+// the same throttle so they cannot be used to bypass each other's limit.
+func (a *passwordAuth) checkPassword(w http.ResponseWriter, password string, failureStatus int, failure string) bool {
+	if len(password) == 0 || len(password) > maxPassword {
+		writeError(w, http.StatusBadRequest, "Provide a password of 1–1024 bytes.")
+		return false
+	}
+	if time.Now().Before(a.retryAt) {
+		w.Header().Set("Retry-After", "1")
+		writeError(w, http.StatusTooManyRequests, "Wait a second before trying again.")
+		return false
+	}
+	salt, key := a.stored[1:1+saltSize], a.stored[1+saltSize:]
+	if !hmac.Equal(passwordKey(password, salt), key) {
+		a.retryAt = time.Now().Add(time.Second)
+		writeError(w, failureStatus, failure)
+		return false
+	}
+	return true
+}
+
+func (s *server) savePassword(w http.ResponseWriter, r *http.Request, password string) {
+	if err := s.auth.save(newPasswordRecord(password)); err != nil {
+		s.logger.Error("save WebUI password", "error", err)
+		writeError(w, http.StatusInternalServerError, "Could not save password.")
+		return
+	}
+	rand.Read(s.auth.sessionKey[:])
+	s.auth.issueSession(w, r)
+}
+
+func (a *passwordAuth) issueSession(w http.ResponseWriter, r *http.Request) {
 	expiry := time.Now().Add(sessionTTL)
 	payload := fmt.Sprintf("%d.%s", expiry.Unix(), rand.Text())
 	http.SetCookie(w, &http.Cookie{
@@ -195,19 +281,26 @@ func (a *passwordAuth) sign(payload string) string {
 }
 
 func (a *passwordAuth) authenticated(r *http.Request) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.sessionValid(r)
+}
+
+func (a *passwordAuth) sessionValid(r *http.Request) bool {
+	if a.initErr != nil || a.stored == nil {
+		return false
+	}
 	cookie, err := r.Cookie(sessionCookie)
 	if err != nil {
 		return false
 	}
-	payload, signature, ok := strings.Cut(cookie.Value, ".")
-	if !ok {
+	cut := strings.LastIndexByte(cookie.Value, '.')
+	if cut < 0 || len(cookie.Value)-cut-1 != sha256.Size*2 {
 		return false
 	}
-	nonce, signature, ok := strings.Cut(signature, ".")
-	if !ok || len(signature) != sha256.Size*2 {
-		return false
-	}
-	expiry, err := strconv.ParseInt(payload, 10, 64)
-	return err == nil && time.Now().Unix() < expiry &&
-		hmac.Equal([]byte(a.sign(payload+"."+nonce)), []byte(signature))
+	payload, signature := cookie.Value[:cut], cookie.Value[cut+1:]
+	expiryText, _, ok := strings.Cut(payload, ".")
+	expiry, err := strconv.ParseInt(expiryText, 10, 64)
+	return ok && err == nil && time.Now().Unix() < expiry &&
+		hmac.Equal([]byte(a.sign(payload)), []byte(signature))
 }

@@ -142,8 +142,8 @@ docker compose up -d
 - The `haproxy-run` volume carries the master CLI socket; HAProxy writes the socket, webui sends `reload`.
 - The webui entrypoint seeds the initial config from `examples/haproxy.cfg` when the volume is empty, then drops to UID 1000/GID 99.
 - The final image is based on `haproxy:3.0-alpine` so the HAProxy binary for `haproxy -c` is always available.
-- If `WEBUI_AUTH_PASSWORD` is empty on first startup, read the one-time setup token with `docker compose exec webui cat /config/.webui-setup-token` and use it to create a password in the browser.
-  The password hash stays in the data volume; setup is not repeated on restart.
+- If `WEBUI_AUTH_PASSWORD` is empty and no password has been saved, open the WebUI and enter the new password twice. No setup token is required. The first successful request claims the installation, so complete setup before making the WebUI broadly reachable.
+- Use **Settings → Change password** to rotate the password. Other sessions are signed out; the current browser stays signed in. The new password remains in effect after restart.
 
 The example keeps its loopback backend for local development and includes a MagicDNS resolver and a sample Tailnet `server` line. Use `resolvers tailnet_dns init-addr none` on Tailnet backends so HAProxy can start while DNS is unavailable and resolve them later. This does not fix a `bind` address that does not exist yet. The image seeds the example only when `haproxy.cfg` is missing; update existing Tailnet `server` lines through the editor.
 
@@ -164,7 +164,7 @@ For local testing without Tailscale, use a separate Compose file that replaces t
 | `HAPROXY_VALIDATE_TIMEOUT_MS` | `10000` | Validation timeout |
 | `VITE_API_TARGET` | `http://127.0.0.1:3001` | Vite proxy target |
 | `ALLOWED_HOSTS` | empty | Extra allowed `Host` values, comma-separated |
-| `WEBUI_AUTH_PASSWORD` | empty | Login password. If empty, use the stored password or complete first-time setup. |
+| `WEBUI_AUTH_PASSWORD` | empty | Initial password, or the active password to migrate from an older release. Ignored once the password is saved in the current format. |
 
 The API always allows `localhost`, loopback IPs, and `*.ts.net` hostnames. Add other hostnames (LAN IPs, reverse-proxy names) to `ALLOWED_HOSTS`.
 
@@ -219,14 +219,16 @@ That stack does not expose the master CLI yet; add `-S` and the socket volume fi
 |---|---|---|
 | `GET` | `/api/health` | Public WebUI liveness check |
 | `GET` | `/api/auth` | Session and initial setup status |
-| `POST` | `/api/auth` | Sign in with `{ "password": "..." }`; include `setupToken` only for first-time setup |
+| `POST` | `/api/auth` | Sign in with `{ "password": "..." }` |
+| `POST` | `/api/auth/setup` | Set the first password with `password` and `confirmPassword` |
+| `POST` | `/api/auth/password` | Change the password with `currentPassword`, `password`, and `confirmPassword` |
 | `GET` | `/api/config` | Current config contents |
 | `GET` | `/api/network` | Hostname, interface addresses, and MagicDNS/tailnet name |
 | `POST` | `/api/validate` | Validate `{ "content": "..." }` |
 | `POST` | `/api/apply` | Validate, back up, write, reload |
 | `POST` | `/api/reload` | Reload without changing the config |
 
-Configuration requests with bodies use `Content-Type: application/json` and a 2 MiB limit. Authentication uses a session cookie. Only health and authentication endpoints are accessible without a session.
+Configuration requests with bodies use `Content-Type: application/json` and a 2 MiB limit. Authentication uses a session cookie. Health, session status, login, and initial setup are accessible without a session.
 
 ## shadcn and tokens
 
@@ -241,7 +243,7 @@ npx shadcn@latest add dialog table
 
 ## Security
 
-Login requires a password; there is no username. An environment password takes precedence over a password created in the UI. If neither exists, first-time setup requires the token file printed by the server at startup. The backend only listens on `127.0.0.1` unless configured otherwise.
+Login requires a password; there is no username. On upgrade from v0.3.0, keep `WEBUI_AUTH_PASSWORD` set for the first startup if it currently overrides a stored password. Once migrated, the password in the volume takes precedence and the environment value can be removed. If the password file cannot be read or is invalid, the WebUI refuses authentication rather than reopening setup. Fix or restore the file and restart the WebUI. The backend only listens on `127.0.0.1` unless configured otherwise.
 
 Requests are rejected when the `Host` header is not loopback, `*.ts.net`, or listed in `ALLOWED_HOSTS`, and cross-site unsafe requests are rejected. This blocks DNS rebinding and CSRF; it does not replace authentication.
 

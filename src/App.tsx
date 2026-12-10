@@ -40,7 +40,11 @@ export default function App() {
 
   return (
     <>
-      {opened && <div hidden={!auth?.authenticated}><Workspace /></div>}
+      {opened && (
+        <div hidden={!auth?.authenticated}>
+          <Workspace authenticated={auth?.authenticated === true} />
+        </div>
+      )}
       {auth && !auth.authenticated && (
         <AuthScreen
           key={String(auth.setupRequired)}
@@ -66,13 +70,13 @@ export default function App() {
   )
 }
 
-function Workspace() {
+function Workspace({ authenticated }: { authenticated: boolean }) {
   const config = useHAProxyConfig()
   const network = useNetworkInfo()
 
   return (
     <div className="min-h-dvh bg-background text-foreground">
-      <AppHeader dirty={config.dirty} />
+      <AppHeader dirty={config.dirty} authenticated={authenticated} />
 
       <main className="mx-auto grid max-w-7xl gap-4 px-4 py-4 lg:grid-cols-[minmax(18rem,22rem)_minmax(0,1fr)]">
         <aside className="flex min-w-0 flex-col gap-4">
