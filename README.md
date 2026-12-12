@@ -145,7 +145,11 @@ docker compose up -d
 - If `WEBUI_AUTH_PASSWORD` is empty and no password has been saved, open the WebUI and enter the new password twice. No setup token is required. The first successful request claims the installation, so complete setup before making the WebUI broadly reachable.
 - Use **Settings → Change password** to rotate the password. Other sessions are signed out; the current browser stays signed in. The new password remains in effect after restart.
 
-The example keeps its loopback backend for local development and includes a MagicDNS resolver and a sample Tailnet `server` line. Use `resolvers tailnet_dns init-addr none` on Tailnet backends so HAProxy can start while DNS is unavailable and resolve them later. This does not fix a `bind` address that does not exist yet. The image seeds the example only when `haproxy.cfg` is missing; update existing Tailnet `server` lines through the editor.
+The example keeps a loopback backend for local development. Hostname-based backends inherit `default-server resolvers backend_dns init-addr none resolve-prefer ipv4`: HAProxy can start without a DNS answer and resolve the backend at runtime. No active health check is enabled by default. This does not fix a `bind` address that does not exist yet.
+
+`backend_dns` uses MagicDNS by default for Tailnet names. For Podman service names, replace the `nameserver` address with the Aardvark DNS endpoint of the DNS-enabled Podman network shared by HAProxy and the backends. Use that network's address, not a fixed subnet copied from another deployment.
+
+The image seeds the example only when `haproxy.cfg` is missing. To migrate an existing config in the editor, put the shared options on `default-server` in `defaults` and remove the redundant per-server options, including `check` where you want to disable active health checks.
 
 For local testing without Tailscale, use a separate Compose file that replaces the `tailscale` service with a simple netns owner and publishes port `9000`.
 
