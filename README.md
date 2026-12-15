@@ -145,13 +145,24 @@ docker compose up -d
 - If `WEBUI_AUTH_PASSWORD` is empty and no password has been saved, open the WebUI and enter the new password twice. No setup token is required. The first successful request claims the installation, so complete setup before making the WebUI broadly reachable.
 - Use **Settings → Change password** to rotate the password. Other sessions are signed out; the current browser stays signed in. The new password remains in effect after restart.
 
-The example keeps a loopback backend for local development. Hostname-based backends inherit `default-server resolvers backend_dns init-addr none resolve-prefer ipv4`: HAProxy can start without a DNS answer and resolve the backend at runtime. No active health check is enabled by default. This does not fix a `bind` address that does not exist yet.
+The example keeps a loopback backend for local development and provides two DNS paths. Uncomment the listener you need and replace the backend hostname and port:
 
-`backend_dns` uses MagicDNS by default for Tailnet names. For Podman service names, replace the `nameserver` address with the Aardvark DNS endpoint of the DNS-enabled Podman network shared by HAProxy and the backends. Use that network's address, not a fixed subnet copied from another deployment.
+- Container backends inherit `resolvers container_dns` from `default-server`. Replace `10.89.1.1:53` with the Aardvark DNS endpoint of the Podman network shared by HAProxy and the container backends.
+- Tailnet backends override that default with `resolvers tailnet_dns` on their `server` line. This selects Tailscale MagicDNS (`100.100.100.100:53`), reachable from the Tailscale sidecar's network namespace.
+
+Servers configured with IP addresses do not query DNS. The inherited `init-addr none` lets HAProxy start without a DNS answer and use the selected resolver at runtime. No active health check is enabled by default. This does not fix a `bind` address that does not exist yet.
 
 The image seeds the example only when `haproxy.cfg` is missing. To migrate an existing config in the editor, put the shared options on `default-server` in `defaults` and remove the redundant per-server options, including `check` where you want to disable active health checks.
 
 For local testing without Tailscale, use a separate Compose file that replaces the `tailscale` service with a simple netns owner and publishes port `9000`.
+
+### Optional: Parallel DNS
+
+[`examples/haproxy-parallel-dns.cfg`](examples/haproxy-parallel-dns.cfg) is a standalone alternative, not the config seeded by the image. It defines one `parallel_dns` resolver group containing both Aardvark and MagicDNS. Hostname-based backends inherit that group from `default-server`, so their `server` lines do not need a `resolvers` option.
+
+To try it, copy the example to your HAProxy config path, replace `10.89.1.1:53` with your Podman network's Aardvark endpoint, and uncomment the listeners you need. Replace the example backend hostnames and ports. Both DNS endpoints must be reachable from HAProxy's network namespace.
+
+HAProxy sends each hostname query to both nameservers and uses the first valid answer. This is not ordered fallback: listing Aardvark first does not give it priority. If both nameservers return different valid addresses for the same hostname, either address can win. Both nameservers also receive queries for both kinds of names. Use the default example if you want container and Tailnet queries kept separate.
 
 ## Configuration
 
