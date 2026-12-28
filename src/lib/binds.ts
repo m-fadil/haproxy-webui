@@ -7,7 +7,12 @@ export type Bind = {
   // Null when the endpoint cannot be compared: env vars, hostnames, UNIX
   // sockets, QUIC/UDP, .if blocks, and interface or namespace binds.
   endpoint: Endpoint | null
+  // Address words of the server lines in the same section.
+  servers: string[]
 }
+
+// Address is null when the server has no TCP address to connect to.
+export type ServerTarget = { label: string; address: string | null }
 
 export type BindStatus =
   | 'listening'
@@ -59,13 +64,17 @@ function parseEndpoint(value: string, v6only: boolean): Endpoint | null {
 export function parseBinds(content: string): Bind[] {
   const binds: Bind[] = []
   let section = ''
+  let servers: string[] = []
   let conditional = 0
 
   content.split(/\r\n?|\n/).forEach((text, index) => {
     const [keyword, ...args] = words(text)
     if (keyword === '.if') conditional++
     else if (keyword === '.endif') conditional--
-    else if (sectionPattern.test(keyword)) section = args[0] ?? keyword
+    else if (sectionPattern.test(keyword)) {
+      section = args[0] ?? keyword
+      servers = []
+    } else if (keyword === 'server' && args[1]) servers.push(args[1])
     else if (keyword === 'bind' && args[0]) {
       const comparable =
         conditional === 0 &&
@@ -79,11 +88,40 @@ export function parseBinds(content: string): Bind[] {
           endpoint: comparable
             ? parseEndpoint(label, args.includes('v6only'))
             : null,
+          servers,
         })
       }
     }
   })
   return binds
+}
+
+export function serverTargets({ servers, endpoint }: Bind): ServerTarget[] {
+  return servers.map((label) => ({
+    label,
+    address: dialAddress(label, endpoint?.from),
+  }))
+}
+
+// A missing, zero, or +/- port is relative to the port the client connected to.
+// For a bind range that is its first port.
+function dialAddress(value: string, bindPort?: number): string | null {
+  const match =
+    /^(?:(?:ipv4|ipv6|tcp|tcp4|tcp6)@)?([^@/$]+?)(?::([+-]?)(\d*))?$/.exec(value)
+  if (!match) return null
+  const [, rawHost, sign = '', digits = ''] = match
+  const host = rawHost.replace(/^\[|\]$/g, '')
+  // HAProxy connects to the client's destination address for these.
+  if (host === '*' || host === '0.0.0.0' || host === '::') return null
+
+  const number = Number(digits)
+  let port = number
+  if (sign || number === 0) {
+    if (bindPort === undefined) return null
+    port = bindPort + (sign === '-' ? -number : number)
+  }
+  if (port < 1 || port > 65535) return null
+  return host.includes(':') ? `[${host}]:${port}` : `${host}:${port}`
 }
 
 function covers(wide: Endpoint, narrow: Endpoint) {

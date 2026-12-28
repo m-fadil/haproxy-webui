@@ -36,14 +36,32 @@ func (m *Manager) Backups() ([]Backup, error) {
 	return backups, nil
 }
 
-// ReadBackup returns one backup's content. Names that are not plain .cfg file
-// names are reported as os.ErrNotExist, so requests cannot leave BackupDir.
+// ReadBackup returns one backup's content.
 func (m *Manager) ReadBackup(name string) (string, error) {
+	path, err := m.backupPath(name)
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(path)
+	return string(data), err
+}
+
+// DeleteBackup permanently removes one backup.
+func (m *Manager) DeleteBackup(name string) error {
+	path, err := m.backupPath(name)
+	if err != nil {
+		return err
+	}
+	return os.Remove(path)
+}
+
+// backupPath reports names that are not plain .cfg file names as
+// os.ErrNotExist, so requests cannot leave BackupDir.
+func (m *Manager) backupPath(name string) (string, error) {
 	if filepath.Base(name) != name || filepath.Ext(name) != ".cfg" {
 		return "", os.ErrNotExist
 	}
-	data, err := os.ReadFile(filepath.Join(m.opts.BackupDir, name))
-	return string(data), err
+	return filepath.Join(m.opts.BackupDir, name), nil
 }
 
 // backupNames returns .cfg file names, oldest first. A missing directory is

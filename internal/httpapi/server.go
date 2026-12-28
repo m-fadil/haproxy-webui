@@ -17,6 +17,7 @@ type Manager interface {
 	Reload(context.Context) haproxy.Reload
 	Backups() ([]haproxy.Backup, error)
 	ReadBackup(name string) (string, error)
+	DeleteBackup(name string) error
 }
 
 // Options configures the HTTP server.
@@ -72,7 +73,9 @@ func New(manager Manager, opts Options, logger *slog.Logger) http.Handler {
 	mux.HandleFunc("GET /api/config", s.handleConfig)
 	mux.HandleFunc("GET /api/backups", s.handleBackups)
 	mux.HandleFunc("GET /api/backups/{name}", s.handleBackup)
+	mux.HandleFunc("DELETE /api/backups/{name}", s.handleDeleteBackup)
 	mux.HandleFunc("GET /api/network", s.handleNetwork)
+	mux.HandleFunc("POST /api/test-connection", s.handleTestConnection)
 	mux.HandleFunc("POST /api/validate", s.handleValidate)
 	mux.HandleFunc("POST /api/apply", s.handleApply)
 	mux.HandleFunc("POST /api/reload", s.handleReload)

@@ -81,5 +81,18 @@ func TestBackups(t *testing.T) {
 		if _, err := manager.ReadBackup(name); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("ReadBackup(%q) err = %v, want ErrNotExist", name, err)
 		}
+		if err := manager.DeleteBackup(name); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("DeleteBackup(%q) err = %v, want ErrNotExist", name, err)
+		}
+	}
+	if got := readFile(t, configPath); got != "one\n" {
+		t.Fatalf("active config = %q", got)
+	}
+
+	if err := manager.DeleteBackup(backups[0].Name); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if left, err := manager.Backups(); err != nil || len(left) != 1 || left[0] != backups[1] {
+		t.Fatalf("after delete: %+v, %v", left, err)
 	}
 }

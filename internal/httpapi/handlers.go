@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"mime"
+	"net"
 	"net/http"
 	"os"
+	"strconv"
 
 	"haproxy-webui/internal/haproxy"
 	"haproxy-webui/internal/hostinfo"
@@ -17,6 +19,10 @@ type contentRequest struct {
 	Content string `json:"content"`
 	// BaseRevision is optional and only used by apply.
 	BaseRevision *string `json:"baseRevision"`
+}
+
+type connectionRequest struct {
+	Address string `json:"address"`
 }
 
 type configResponse struct {
@@ -81,8 +87,22 @@ func (s *server) handleBackup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"content": content})
 }
 
+func (s *server) handleDeleteBackup(w http.ResponseWriter, r *http.Request) {
+	err := s.manager.DeleteBackup(r.PathValue("name"))
+	if errors.Is(err, os.ErrNotExist) {
+		writeError(w, http.StatusNotFound, "Backup not found.")
+		return
+	}
+	if err != nil {
+		s.logger.Error("delete backup", "error", err)
+		writeError(w, http.StatusInternalServerError, "Failed to delete backup.")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
-	request, ok := decodeContent(w, r)
+	request, ok := decodeBody[contentRequest](w, r)
 	if !ok {
 		return
 	}
@@ -97,7 +117,7 @@ func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleApply(w http.ResponseWriter, r *http.Request) {
-	request, ok := decodeContent(w, r)
+	request, ok := decodeBody[contentRequest](w, r)
 	if !ok {
 		return
 	}
@@ -154,12 +174,26 @@ func (s *server) handleNetwork(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, hostinfo.Detect(r.Context()))
 }
 
+func (s *server) handleTestConnection(w http.ResponseWriter, r *http.Request) {
+	request, ok := decodeBody[connectionRequest](w, r)
+	if !ok {
+		return
+	}
+	host, port, err := net.SplitHostPort(request.Address)
+	number, portErr := strconv.ParseUint(port, 10, 16)
+	if err != nil || portErr != nil || host == "" || number == 0 {
+		writeError(w, http.StatusBadRequest, "Address must be host:port.")
+		return
+	}
+	writeJSON(w, http.StatusOK, hostinfo.Connect(r.Context(), request.Address))
+}
+
 func (s *server) handleAPINotFound(w http.ResponseWriter, _ *http.Request) {
 	writeError(w, http.StatusNotFound, "API endpoint not found.")
 }
 
-func decodeContent(w http.ResponseWriter, r *http.Request) (contentRequest, bool) {
-	var request contentRequest
+func decodeBody[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
+	var request T
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
 		writeError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json.")

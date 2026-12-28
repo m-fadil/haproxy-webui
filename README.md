@@ -17,7 +17,7 @@ WebUI compares unsaved edits with the current file on disk. It does not store a 
 cmd/webui/main.go             entrypoint, signals, graceful shutdown
 internal/config/              env, .env loader, config validation
 internal/haproxy/             domain: meta, read, validate, apply, reload
-internal/hostinfo/            hostname, interface addresses, MagicDNS name, TCP listeners
+internal/hostinfo/            hostname, interface addresses, MagicDNS name, TCP listeners, connection test
 internal/httpapi/             HTTP: router, handlers, static SPA, middleware
 Makefile                      dev, build, test, lint, clean
 .github/workflows/            CI and release workflows
@@ -27,7 +27,7 @@ src/api/haproxy.ts            API client
 src/hooks/use-haproxy-config.ts  config state and actions
 src/types/haproxy.ts          API types
 src/components/haproxy/       config and network feature components
-src/lib/binds.ts              bind parsing, listening status, port conflicts
+src/lib/binds.ts              bind and server parsing, listening status, port conflicts
 src/lib/config-format.ts      LF/EOF/trailing-whitespace checks and formatting
 src/lib/line-refs.ts          config line references in HAProxy output
 src/components/layout/        app header and footer
@@ -229,11 +229,19 @@ That stack does not expose the master CLI yet; add `-S` and the socket volume fi
 
 Listening status comes from `/proc/net/tcp` and `/proc/net/tcp6`, so it is only meaningful when the WebUI shares HAProxy's network namespace, as in the Compose stack. Owners are shown by UID. Binds that use environment variables, hostnames, UNIX sockets, QUIC/UDP, `.if` blocks, `interface`, or `namespace` are listed but not checked for conflicts.
 
+## Connection test
+
+**Test** and **Test all** in the bind panel open a TCP connection from the WebUI to each `server` in the same `listen` section, then close it without sending data. Each attempt has a 3-second limit. A server without a port is tested on the bind port, or on the first port of a bind range.
+
+- "Connected" means the port accepts connections, not that the application is healthy.
+- Names are resolved by the WebUI's system resolver, not by a HAProxy `resolvers` section.
+- Backends reached through `use_backend` or `default_backend`, and `server-template` lines, are not tested.
+
 ## Apply flow
 
 1. The config is validated with `haproxy -c`.
 2. If the file on disk no longer matches the version the editor loaded, the apply stops with HTTP 409 and nothing is written.
-3. The previous config is backed up to `HAPROXY_BACKUP_DIR`. The newest 50 can be loaded into the editor from **Backups**.
+3. The previous config is backed up to `HAPROXY_BACKUP_DIR`. The newest 50 can be loaded into the editor or deleted from **Backups**.
 4. The new config is written to a temporary file in the same directory, then renamed atomically.
 5. The WebUI sends `reload` to the master CLI.
 6. If the reload fails and a previous config exists, it is restored and the reload is retried. Without a previous config, the new file stays on disk and the failure is reported.
@@ -252,7 +260,9 @@ Listening status comes from `/proc/net/tcp` and `/proc/net/tcp6`, so it is only 
 | `GET` | `/api/config` | Current config contents |
 | `GET` | `/api/backups` | Backup names and times, newest first |
 | `GET` | `/api/backups/{name}` | Contents of one backup |
+| `DELETE` | `/api/backups/{name}` | Permanently delete one backup |
 | `GET` | `/api/network` | Hostname, interface addresses, MagicDNS/tailnet name, and TCP listeners |
+| `POST` | `/api/test-connection` | Open and close a TCP connection to `{ "address": "host:port" }` |
 | `POST` | `/api/validate` | Validate `{ "content": "..." }` |
 | `POST` | `/api/apply` | Validate, back up, write, reload. Send the `revision` from `/api/config` as `baseRevision` to reject the apply if the file has changed; without it, the file is overwritten |
 | `POST` | `/api/reload` | Reload without changing the config |

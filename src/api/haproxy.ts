@@ -3,6 +3,7 @@ import type {
   ApplyResponse,
   Backup,
   ConfigResponse,
+  ConnectionTest,
   NetworkInfo,
   ReloadResponse,
   ValidationResponse,
@@ -108,6 +109,22 @@ export function getBackups() {
 
 export function getBackup(name: string) {
   return request<{ content: string }>(`/api/backups/${encodeURIComponent(name)}`)
+}
+
+export async function deleteBackup(name: string) {
+  try {
+    await request<null>(`/api/backups/${encodeURIComponent(name)}`, { method: 'DELETE' })
+  } catch (error) {
+    // Already gone, for example deleted in another tab.
+    if (!(error instanceof ApiError && error.status === 404)) throw error
+  }
+}
+
+export function testConnection(address: string) {
+  return request<ConnectionTest>('/api/test-connection', {
+    method: 'POST',
+    body: JSON.stringify({ address }),
+  })
 }
 
 export function validateConfig(content: string) {

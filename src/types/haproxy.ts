@@ -19,6 +19,12 @@ export type Backup = {
   createdAt: string
 }
 
+export type ConnectionTest = {
+  ok: boolean
+  durationMs: number
+  error?: string
+}
+
 export type ValidationResponse = {
   ok: boolean
   output: string

@@ -53,6 +53,10 @@ func (s stubManager) ReadBackup(string) (string, error) {
 	return "", os.ErrNotExist
 }
 
+func (s stubManager) DeleteBackup(string) error {
+	return os.ErrNotExist
+}
+
 func (s stubManager) Reload(context.Context) haproxy.Reload {
 	return s.reload
 }
@@ -215,12 +219,66 @@ func TestBackupTraversalNotFound(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := newTestHandler(t, haproxy.New(haproxy.Options{BackupDir: filepath.Join(dir, "backups")}))
+
+	for _, method := range []string{http.MethodGet, http.MethodDelete} {
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, httptest.NewRequest(method, "/api/backups/..%2Fhaproxy.cfg", nil))
+		if recorder.Code != http.StatusNotFound {
+			t.Fatalf("%s status = %d, want 404; body=%s", method, recorder.Code, recorder.Body)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "haproxy.cfg")); err != nil {
+		t.Fatalf("config outside the backup directory: %v", err)
+	}
+}
+
+func TestDeleteBackup(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.cfg")
+	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manager := haproxy.New(haproxy.Options{BackupDir: dir})
+
+	anonymous := httptest.NewRecorder()
+	newTestHandlerWithOptions(t, manager, Options{AuthPassword: "secret"}).
+		ServeHTTP(anonymous, httptest.NewRequest(http.MethodDelete, "/api/backups/a.cfg", nil))
+	if _, err := os.Stat(path); err != nil || anonymous.Code != http.StatusUnauthorized {
+		t.Fatalf("without a session: status %d, file %v", anonymous.Code, err)
+	}
+
 	recorder := httptest.NewRecorder()
+	newTestHandler(t, manager).
+		ServeHTTP(recorder, httptest.NewRequest(http.MethodDelete, "/api/backups/a.cfg", nil))
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) || recorder.Code != http.StatusNoContent {
+		t.Fatalf("status %d, file %v", recorder.Code, err)
+	}
+}
 
-	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/backups/..%2Fhaproxy.cfg", nil))
+func TestConnectionTest(t *testing.T) {
+	target := httptest.NewServer(http.NotFoundHandler())
+	defer target.Close()
+	post := func(handler http.Handler, address string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, "/api/test-connection", strings.NewReader(`{"address":"`+address+`"}`))
+		request.Header.Set("Content-Type", "application/json")
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		return recorder
+	}
 
-	if recorder.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404; body=%s", recorder.Code, recorder.Body)
+	handler := newTestHandler(t, stubManager{})
+	open := post(handler, target.Listener.Addr().String())
+	if open.Code != http.StatusOK || !strings.Contains(open.Body.String(), `"ok":true`) {
+		t.Fatalf("open port: %d %s", open.Code, open.Body)
+	}
+	for _, address := range []string{"", "host", ":80", "host:0", "host:http", "host:70000"} {
+		if got := post(handler, address); got.Code != http.StatusBadRequest {
+			t.Errorf("address %q: status = %d, want 400", address, got.Code)
+		}
+	}
+	anonymous := newTestHandlerWithOptions(t, stubManager{}, Options{AuthPassword: "secret"})
+	if got := post(anonymous, "127.0.0.1:1"); got.Code != http.StatusUnauthorized {
+		t.Fatalf("without a session: status = %d, want 401", got.Code)
 	}
 }
 
