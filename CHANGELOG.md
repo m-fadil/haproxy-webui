@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.5.0 - 2026-12-28
+
+### Added
+
+- Bind ports panel: every `bind` in the editor with its section, line, and listening status. Select one to jump to its line.
+- Port conflict detection for binds shared by two sections and ports already used by another process, which `haproxy -c` does not report. Apply asks for confirmation when there is a conflict.
+- Load an earlier config from **Backups** into the editor, review the diff, then apply it.
+- Line references in validation and reload output are links that jump to the line in the editor.
+
+### Changed
+
+- Apply is rejected when `haproxy.cfg` changed on disk after it was loaded, for example from another tab. Your edits are kept and the diff switches to the new file.
+
+### Fixed
+
+- Long validation and reload output scrolls instead of being cut off.
+
 ## v0.4.0 - 2026-12-10
 
 ### Added
