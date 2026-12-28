@@ -149,8 +149,12 @@ docker compose up -d
 
 The example keeps a loopback backend for local development and provides two DNS paths. Uncomment the listener you need and replace the backend hostname and port:
 
-- Container backends inherit `resolvers container_dns` from `default-server`. Replace `10.89.1.1:53` with the Aardvark DNS endpoint of the Podman network shared by HAProxy and the container backends.
+- Container backends inherit `resolvers container_dns` from `default-server`. Set its nameserver for your container runtime:
+  - **Docker:** keep `127.0.0.11:53`, Docker's embedded DNS. The `tailscale` service and the container backends must share a user-defined network. Do not use the network gateway (for example `172.18.0.1`); it does not answer DNS.
+  - **Podman:** replace the `docker` line with the commented `aardvark` line, and `10.89.1.1:53` with the Aardvark DNS endpoint of the network shared by HAProxy and the container backends.
 - Tailnet backends override that default with `resolvers tailnet_dns` on their `server` line. This selects Tailscale MagicDNS (`100.100.100.100:53`), reachable from the Tailscale sidecar's network namespace.
+
+If container backends work after a reload but go `DOWN for maintenance (DNS timeout status)` about 30 seconds later, check that `container_dns` uses the right nameserver and does not include MagicDNS. MagicDNS answers queries from one HAProxy socket in order, so a slow lookup for a stopped container delays all the others.
 
 Servers configured with IP addresses do not query DNS. The inherited `init-addr none` lets HAProxy start without a DNS answer and use the selected resolver at runtime. No active health check is enabled by default. This does not fix a `bind` address that does not exist yet.
 
@@ -160,11 +164,11 @@ For local testing without Tailscale, use a separate Compose file that replaces t
 
 ### Optional: Parallel DNS
 
-[`examples/haproxy-parallel-dns.cfg`](examples/haproxy-parallel-dns.cfg) is a standalone alternative, not the config seeded by the image. It defines one `parallel_dns` resolver group containing both Aardvark and MagicDNS. Hostname-based backends inherit that group from `default-server`, so their `server` lines do not need a `resolvers` option.
+[`examples/haproxy-parallel-dns.cfg`](examples/haproxy-parallel-dns.cfg) is a standalone alternative, not the config seeded by the image. It defines one `parallel_dns` resolver group containing both the container DNS and MagicDNS. Hostname-based backends inherit that group from `default-server`, so their `server` lines do not need a `resolvers` option.
 
-To try it, copy the example to your HAProxy config path, replace `10.89.1.1:53` with your Podman network's Aardvark endpoint, and uncomment the listeners you need. Replace the example backend hostnames and ports. Both DNS endpoints must be reachable from HAProxy's network namespace.
+To try it, copy the example to your HAProxy config path and uncomment the listeners you need. Docker works with the default `127.0.0.11:53`; on Podman, switch to the `aardvark` line and set your network's Aardvark endpoint. Replace the example backend hostnames and ports. Both DNS endpoints must be reachable from HAProxy's network namespace.
 
-HAProxy sends each hostname query to both nameservers and uses the first valid answer. This is not ordered fallback: listing Aardvark first does not give it priority. If both nameservers return different valid addresses for the same hostname, either address can win. Both nameservers also receive queries for both kinds of names. Use the default example if you want container and Tailnet queries kept separate.
+HAProxy sends each hostname query to both nameservers and uses the first valid answer. This is not ordered fallback: listing the container DNS first does not give it priority. If both nameservers return different valid addresses for the same hostname, either address can win. Both nameservers also receive queries for both kinds of names. A backend whose container is stopped can therefore delay Tailnet lookups. Use the default example if you want container and Tailnet queries kept separate.
 
 ## Configuration
 

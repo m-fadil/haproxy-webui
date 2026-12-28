@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- The example configs use Docker's embedded DNS (`127.0.0.11`) by default, with Podman's Aardvark DNS as a commented alternative. Existing configs are not changed.
+
 ## v0.6.0 - 2026-12-28
 
 ### Added
