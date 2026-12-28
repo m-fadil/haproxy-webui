@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.6.0 - 2026-12-28
+
+### Added
+
+- Test the TCP connection to the servers behind one bind, or behind all of them, from the bind ports panel.
+- Delete one backup or all backups from **Backups**, after a confirmation.
+
 ## v0.5.0 - 2026-12-28
 
 ### Added
