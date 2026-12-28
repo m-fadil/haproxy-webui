@@ -5,6 +5,7 @@ import (
 	"errors"
 	"mime"
 	"net/http"
+	"os"
 
 	"haproxy-webui/internal/haproxy"
 	"haproxy-webui/internal/hostinfo"
@@ -14,6 +15,8 @@ const maxBodyBytes = 2 << 20
 
 type contentRequest struct {
 	Content string `json:"content"`
+	// BaseRevision is optional and only used by apply.
+	BaseRevision *string `json:"baseRevision"`
 }
 
 type configResponse struct {
@@ -28,6 +31,7 @@ type applyErrorResponse struct {
 	RollbackReload *haproxy.Reload     `json:"rollbackReload,omitempty"`
 	RollbackError  string              `json:"rollbackError,omitempty"`
 	Backup         *string             `json:"backup"`
+	Revision       string              `json:"revision,omitempty"`
 	RolledBack     bool                `json:"rolledBack"`
 }
 
@@ -53,13 +57,37 @@ func (s *server) handleConfig(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
+func (s *server) handleBackups(w http.ResponseWriter, _ *http.Request) {
+	backups, err := s.manager.Backups()
+	if err != nil {
+		s.logger.Error("list backups", "error", err)
+		writeError(w, http.StatusInternalServerError, "Failed to list backups.")
+		return
+	}
+	writeJSON(w, http.StatusOK, backups)
+}
+
+func (s *server) handleBackup(w http.ResponseWriter, r *http.Request) {
+	content, err := s.manager.ReadBackup(r.PathValue("name"))
+	if errors.Is(err, os.ErrNotExist) {
+		writeError(w, http.StatusNotFound, "Backup not found.")
+		return
+	}
+	if err != nil {
+		s.logger.Error("read backup", "error", err)
+		writeError(w, http.StatusInternalServerError, "Failed to read backup.")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"content": content})
+}
+
 func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
-	content, ok := decodeContent(w, r)
+	request, ok := decodeContent(w, r)
 	if !ok {
 		return
 	}
 
-	validation, err := s.manager.Validate(r.Context(), content)
+	validation, err := s.manager.Validate(r.Context(), request.Content)
 	if err != nil {
 		s.logger.Error("validate config", "error", err)
 		writeError(w, http.StatusInternalServerError, "Failed to validate config.")
@@ -69,12 +97,12 @@ func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleApply(w http.ResponseWriter, r *http.Request) {
-	content, ok := decodeContent(w, r)
+	request, ok := decodeContent(w, r)
 	if !ok {
 		return
 	}
 
-	result, err := s.manager.Apply(r.Context(), content)
+	result, err := s.manager.Apply(r.Context(), request.Content, request.BaseRevision)
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, result)
@@ -84,6 +112,8 @@ func (s *server) handleApply(w http.ResponseWriter, r *http.Request) {
 			Validation: &result.Validation,
 			Backup:     result.Backup,
 		})
+	case errors.Is(err, haproxy.ErrStaleConfig):
+		writeError(w, http.StatusConflict, "The config file changed on disk since it was loaded; nothing was written.")
 	case errors.Is(err, haproxy.ErrReloadFailed):
 		message := "Reload failed; the previous config was restored."
 		switch {
@@ -99,6 +129,7 @@ func (s *server) handleApply(w http.ResponseWriter, r *http.Request) {
 			RollbackReload: result.RollbackReload,
 			RollbackError:  result.RollbackError,
 			Backup:         result.Backup,
+			Revision:       result.Revision,
 			RolledBack:     result.RolledBack,
 		})
 	default:
@@ -127,26 +158,26 @@ func (s *server) handleAPINotFound(w http.ResponseWriter, _ *http.Request) {
 	writeError(w, http.StatusNotFound, "API endpoint not found.")
 }
 
-func decodeContent(w http.ResponseWriter, r *http.Request) (string, bool) {
+func decodeContent(w http.ResponseWriter, r *http.Request) (contentRequest, bool) {
+	var request contentRequest
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
 		writeError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json.")
-		return "", false
+		return request, false
 	}
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 
-	var request contentRequest
 	if err := decoder.Decode(&request); err != nil {
 		var maxBytesError *http.MaxBytesError
 		if errors.As(err, &maxBytesError) {
 			writeError(w, http.StatusRequestEntityTooLarge, "Request body is too large.")
-			return "", false
+			return request, false
 		}
 		writeError(w, http.StatusBadRequest, "Invalid JSON body.")
-		return "", false
+		return request, false
 	}
-	return request.Content, true
+	return request, true
 }

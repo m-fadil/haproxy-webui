@@ -11,6 +11,12 @@ export type HealthResponse = {
 export type ConfigResponse = HealthResponse & {
   content: string
   mtime: string | null
+  revision: string
+}
+
+export type Backup = {
+  name: string
+  createdAt: string
 }
 
 export type ValidationResponse = {
@@ -28,6 +34,7 @@ export type ApplyResponse = {
   validation: ValidationResponse
   reload: ReloadResponse
   backup: string | null
+  revision: string
   configPath: string
   rolledBack?: boolean
   rollbackReload?: ReloadResponse
@@ -41,11 +48,18 @@ export type NetworkAddress = {
   tailscale: boolean
 }
 
+export type Listener = {
+  address: string
+  port: number
+  uid: number
+}
+
 export type NetworkInfo = {
   hostname: string
   fqdn?: string
   tailnet?: string
   addresses: NetworkAddress[]
+  listeners: Listener[] | null
 }
 
 export type ApiErrorPayload = {
@@ -55,6 +69,7 @@ export type ApiErrorPayload = {
   rollbackReload?: ReloadResponse
   rollbackError?: string
   backup?: string | null
+  revision?: string
   rolledBack?: boolean
 }
 

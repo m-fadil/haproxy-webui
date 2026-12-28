@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   ApiError,
   applyConfig,
+  getBackup,
   getConfig,
   reloadHaproxy,
   validateConfig,
@@ -22,6 +23,7 @@ function errorText(error: unknown) {
 export function useHAProxyConfig() {
   const [content, setContent] = useState('')
   const [saved, setSaved] = useState('')
+  const [revision, setRevision] = useState('')
   const [meta, setMeta] = useState<ConfigResponse | null>(null)
   const [busy, setBusy] = useState<BusyState>('load')
   const [status, setStatus] = useState<StatusMessage | null>(null)
@@ -38,6 +40,7 @@ export function useHAProxyConfig() {
       setMeta(data)
       setContent(data.content)
       setSaved(data.content)
+      setRevision(data.revision)
       setValidation(null)
       setReloadResult(null)
       setRollbackReload(null)
@@ -66,6 +69,36 @@ export function useHAProxyConfig() {
     await loadFromDisk()
   }
 
+  async function loadBackup(name: string) {
+    setBusy('load')
+    try {
+      const { content: backupContent } = await getBackup(name)
+      setContent(backupContent)
+      setValidation(null)
+      setStatus({
+        kind: 'info',
+        text: 'Backup loaded into the editor. Review the diff, then apply it.',
+      })
+    } catch (error) {
+      setStatus({ kind: 'error', text: errorText(error) })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  // Keeps the edits but compares them with the new file, so the user reviews
+  // the other change before a second apply can replace it.
+  async function rebaseOnDisk() {
+    const data = await getConfig()
+    setMeta(data)
+    setSaved(data.content)
+    setRevision(data.revision)
+    setStatus({
+      kind: 'error',
+      text: 'haproxy.cfg changed on disk since you loaded it, so nothing was applied. Your edits are kept. Check the diff against the new file: applying again replaces it.',
+    })
+  }
+
   async function validate() {
     setBusy('validate')
     setValidation(null)
@@ -90,8 +123,9 @@ export function useHAProxyConfig() {
     setRollbackReload(null)
     setBackup(null)
     try {
-      const result: ApplyResponse = await applyConfig(content)
+      const result: ApplyResponse = await applyConfig(content, revision)
       setSaved(content)
+      setRevision(result.revision)
       setMeta((current) =>
         current ? { ...current, configExists: true } : current,
       )
@@ -103,6 +137,14 @@ export function useHAProxyConfig() {
         text: 'Config applied and HAProxy reloaded successfully.',
       })
     } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        try {
+          await rebaseOnDisk()
+        } catch {
+          setStatus({ kind: 'error', text: errorText(error) })
+        }
+        return
+      }
       if (error instanceof ApiError && error.payload) {
         if (error.payload.validation) setValidation(error.payload.validation)
         if (error.payload.reload) setReloadResult(error.payload.reload)
@@ -113,6 +155,7 @@ export function useHAProxyConfig() {
         if (error.payload.reload && !error.payload.rolledBack) {
           // The write succeeded; only the reload (and rollback) failed.
           setSaved(content)
+          setRevision(error.payload.revision ?? '')
           setMeta((current) =>
             current ? { ...current, configExists: true } : current,
           )
@@ -158,6 +201,7 @@ export function useHAProxyConfig() {
     backup,
     dirty: content !== saved,
     loadFile,
+    loadBackup,
     validate,
     apply,
     reload,

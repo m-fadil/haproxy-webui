@@ -24,6 +24,7 @@ import {
 } from '@/components/ui/card'
 import { Spinner } from '@/components/ui/spinner'
 import type { BusyState, StatusMessage } from '@/types/haproxy'
+import { BackupsDialog } from './backups-dialog'
 import { StatusAlert } from './status-alert'
 
 type ControlPanelProps = {
@@ -32,6 +33,7 @@ type ControlPanelProps = {
   backup: string | null
   dirty: boolean
   onLoadFile: () => void
+  onLoadBackup: (name: string) => void
   onValidate: () => void
   onReload: () => void
 }
@@ -42,6 +44,7 @@ export function ControlPanel({
   backup,
   dirty,
   onLoadFile,
+  onLoadBackup,
   onValidate,
   onReload,
 }: ControlPanelProps) {
@@ -110,6 +113,12 @@ export function ControlPanel({
             )}
             {busy === 'reload' ? 'Reloading...' : 'Reload HAProxy'}
           </Button>
+
+          <BackupsDialog
+            dirty={dirty}
+            disabled={busy !== null}
+            onLoad={onLoadBackup}
+          />
 
           <p className="text-xs text-muted-foreground">
             Validate checks unsaved editor content. Reload HAProxy uses the file

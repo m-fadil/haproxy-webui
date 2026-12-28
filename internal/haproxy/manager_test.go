@@ -159,7 +159,7 @@ func TestValidate(t *testing.T) {
 func TestApplySuccess(t *testing.T) {
 	manager, configPath, _ := newTestManager(t, "old\n")
 
-	result, err := manager.Apply(context.Background(), "new\n")
+	result, err := manager.Apply(context.Background(), "new\n", nil)
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -180,7 +180,7 @@ func TestApplySuccess(t *testing.T) {
 func TestApplyInvalidKeepsFile(t *testing.T) {
 	manager, configPath, _ := newTestManager(t, "old\n")
 
-	result, err := manager.Apply(context.Background(), "# INVALID\n")
+	result, err := manager.Apply(context.Background(), "# INVALID\n", nil)
 	if !errors.Is(err, ErrInvalidConfig) {
 		t.Fatalf("err = %v, want ErrInvalidConfig", err)
 	}
@@ -196,7 +196,7 @@ func TestApplyReloadFailureRollsBack(t *testing.T) {
 	manager, configPath, master := newTestManager(t, "old\n")
 	master.setResult("0")
 
-	result, err := manager.Apply(context.Background(), "new\n")
+	result, err := manager.Apply(context.Background(), "new\n", nil)
 	if !errors.Is(err, ErrReloadFailed) {
 		t.Fatalf("err = %v, want ErrReloadFailed", err)
 	}
@@ -229,7 +229,7 @@ func TestApplyReloadFailureWithoutPreviousConfig(t *testing.T) {
 		ReloadTimeout:   2 * time.Second,
 	})
 
-	result, err := manager.Apply(context.Background(), "new\n")
+	result, err := manager.Apply(context.Background(), "new\n", nil)
 	if !errors.Is(err, ErrReloadFailed) {
 		t.Fatalf("err = %v, want ErrReloadFailed", err)
 	}

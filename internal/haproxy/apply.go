@@ -6,15 +6,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"time"
 )
 
 const maxBackups = 50
 
 // Apply validates, backs up, writes atomically, and reloads HAProxy. It
-// serializes all applies so concurrent requests cannot interleave writes.
-func (m *Manager) Apply(ctx context.Context, content string) (ApplyResult, error) {
+// serializes all applies so concurrent requests cannot interleave writes. A
+// non-nil baseRevision must match the file on disk, or nothing is written.
+func (m *Manager) Apply(ctx context.Context, content string, baseRevision *string) (ApplyResult, error) {
 	m.applyMu.Lock()
 	defer m.applyMu.Unlock()
 
@@ -31,6 +31,16 @@ func (m *Manager) Apply(ctx context.Context, content string) (ApplyResult, error
 		return result, ErrInvalidConfig
 	}
 
+	if baseRevision != nil {
+		current, err := m.Read()
+		if err != nil {
+			return result, err
+		}
+		if current.Revision != *baseRevision {
+			return result, ErrStaleConfig
+		}
+	}
+
 	previous, backupPath, err := m.backup()
 	if err != nil {
 		return result, err
@@ -41,6 +51,7 @@ func (m *Manager) Apply(ctx context.Context, content string) (ApplyResult, error
 		return result, err
 	}
 
+	result.Revision = revision([]byte(content))
 	result.Reload = m.reload(ctx)
 	if result.Reload.OK {
 		result.OK = true
@@ -52,6 +63,7 @@ func (m *Manager) Apply(ctx context.Context, content string) (ApplyResult, error
 			result.RollbackError = fmt.Sprintf("failed to restore the previous config: %v", err)
 			return result, fmt.Errorf("%w: %s", ErrReloadFailed, result.RollbackError)
 		}
+		result.Revision = revision([]byte(*previous))
 		rollbackReload := m.reload(ctx)
 		result.RolledBack = true
 		result.RollbackReload = &rollbackReload
@@ -100,23 +112,11 @@ func (m *Manager) backup() (*string, *string, error) {
 // pruneBackups keeps the newest maxBackups .cfg files in the backup
 // directory. It is best-effort: failures must not block an apply.
 func (m *Manager) pruneBackups() {
-	entries, err := os.ReadDir(m.opts.BackupDir)
-	if err != nil {
+	files, err := m.backupNames()
+	if err != nil || len(files) <= maxBackups {
 		return
 	}
 
-	files := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if entry.IsDir() || filepath.Ext(entry.Name()) != ".cfg" {
-			continue
-		}
-		files = append(files, entry.Name())
-	}
-	if len(files) <= maxBackups {
-		return
-	}
-
-	sort.Strings(files)
 	for _, name := range files[:len(files)-maxBackups] {
 		_ = os.Remove(filepath.Join(m.opts.BackupDir, name))
 	}

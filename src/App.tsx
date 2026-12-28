@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { authRequiredEvent, getAuthStatus, type AuthStatus } from '@/api/haproxy'
+import { BindPanel } from '@/components/haproxy/bind-panel'
 import { ConfigEditor } from '@/components/haproxy/config-editor'
 import { ControlPanel } from '@/components/haproxy/control-panel'
 import { NetworkPanel } from '@/components/haproxy/network-panel'
@@ -11,6 +12,7 @@ import { AuthScreen } from '@/components/layout/auth-screen'
 import { Button } from '@/components/ui/button'
 import { useHAProxyConfig } from '@/hooks/use-haproxy-config'
 import { useNetworkInfo } from '@/hooks/use-network-info'
+import { analyzeBinds } from '@/lib/binds'
 
 export default function App() {
   const [auth, setAuth] = useState<AuthStatus | null>(null)
@@ -72,7 +74,15 @@ export default function App() {
 
 function Workspace({ authenticated }: { authenticated: boolean }) {
   const config = useHAProxyConfig()
-  const network = useNetworkInfo()
+  const network = useNetworkInfo(config.busy === null)
+  const [jump, setJump] = useState<{ line: number } | null>(null)
+  const selectLine = (line: number) => setJump({ line })
+  const { content, saved } = config
+  const listeners = network.info?.listeners ?? null
+  const binds = useMemo(
+    () => analyzeBinds(content, saved, listeners),
+    [content, saved, listeners],
+  )
 
   return (
     <div className="min-h-dvh bg-background text-foreground">
@@ -87,19 +97,31 @@ function Workspace({ authenticated }: { authenticated: boolean }) {
             backup={config.backup}
             dirty={config.dirty}
             onLoadFile={() => void config.loadFile()}
+            onLoadBackup={(name) => void config.loadBackup(name)}
             onValidate={() => void config.validate()}
             onReload={() => void config.reload()}
           />
-          <OutputCard title="Validation" value={config.validation} />
-          <OutputCard title="HAProxy reload" value={config.reloadResult} />
+          <BindPanel binds={binds} onSelect={selectLine} />
+          <OutputCard
+            title="Validation"
+            value={config.validation}
+            onSelectLine={selectLine}
+          />
+          <OutputCard
+            title="HAProxy reload"
+            value={config.reloadResult}
+            onSelectLine={selectLine}
+          />
           <OutputCard title="Rollback reload" value={config.rollbackReload} />
         </aside>
 
         <div className="flex min-w-0 flex-col gap-4">
           <NetworkPanel info={network.info} error={network.error} />
           <ConfigEditor
-            content={config.content}
-            saved={config.saved}
+            content={content}
+            saved={saved}
+            binds={binds}
+            jump={jump}
             configPath={config.meta?.configPath ?? null}
             configExists={config.meta?.configExists ?? null}
             dirty={config.dirty}

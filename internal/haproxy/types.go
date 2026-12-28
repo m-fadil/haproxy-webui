@@ -13,10 +13,12 @@ type Meta struct {
 	SocketExists bool   `json:"socketExists"`
 }
 
-// ReadResult is the current configuration and its modification time.
+// ReadResult is the current configuration, its modification time, and a
+// content revision. The revision is empty when the file does not exist.
 type ReadResult struct {
-	Content string     `json:"content"`
-	MTime   *time.Time `json:"mtime"`
+	Content  string     `json:"content"`
+	MTime    *time.Time `json:"mtime"`
+	Revision string     `json:"revision"`
 }
 
 // Validation is the result of haproxy -c.
@@ -38,6 +40,7 @@ type ApplyResult struct {
 	Reload         Reload     `json:"reload"`
 	Backup         *string    `json:"backup"`
 	ConfigPath     string     `json:"configPath"`
+	Revision       string     `json:"revision"`
 	RolledBack     bool       `json:"rolledBack,omitempty"`
 	RollbackReload *Reload    `json:"rollbackReload,omitempty"`
 	RollbackError  string     `json:"rollbackError,omitempty"`

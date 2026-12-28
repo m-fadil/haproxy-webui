@@ -10,6 +10,8 @@ type CodeEditorProps = {
   onChange: (value: string) => void
   onFormat: () => void
   disabled: boolean
+  // Each new object moves the cursor to that line.
+  jump: { line: number } | null
 }
 
 const theme = EditorView.theme(
@@ -66,6 +68,7 @@ export function CodeEditor({
   onChange,
   onFormat,
   disabled,
+  jump,
 }: CodeEditorProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
@@ -156,6 +159,17 @@ export function CodeEditor({
       ]),
     })
   }, [disabled])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view || !jump) return
+    const { from } = view.state.doc.line(Math.min(jump.line, view.state.doc.lines))
+    view.dispatch({
+      selection: { anchor: from },
+      effects: EditorView.scrollIntoView(from, { y: 'center' }),
+    })
+    view.focus()
+  }, [jump])
 
   return (
     <div

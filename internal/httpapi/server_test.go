@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"haproxy-webui/internal/haproxy"
 	"haproxy-webui/internal/hostinfo"
@@ -40,8 +41,16 @@ func (s stubManager) Validate(context.Context, string) (haproxy.Validation, erro
 	return s.validation, s.validateErr
 }
 
-func (s stubManager) Apply(context.Context, string) (haproxy.ApplyResult, error) {
+func (s stubManager) Apply(context.Context, string, *string) (haproxy.ApplyResult, error) {
 	return s.apply, s.applyErr
+}
+
+func (s stubManager) Backups() ([]haproxy.Backup, error) {
+	return nil, nil
+}
+
+func (s stubManager) ReadBackup(string) (string, error) {
+	return "", os.ErrNotExist
 }
 
 func (s stubManager) Reload(context.Context) haproxy.Reload {
@@ -177,6 +186,41 @@ func TestApplyReloadFailure(t *testing.T) {
 	}
 	if !payload.RolledBack {
 		t.Fatal("expected rolledBack")
+	}
+}
+
+func TestApplyStaleRevision(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "haproxy.cfg")
+	if err := os.WriteFile(configPath, []byte("current\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// "true" accepts any config, so only the revision check can reject this.
+	handler := newTestHandler(t, haproxy.New(haproxy.Options{
+		ConfigPath: configPath, Binary: "true", ValidateTimeout: time.Second,
+	}))
+	request := httptest.NewRequest(http.MethodPost, "/api/apply", strings.NewReader(`{"content":"new","baseRevision":"outdated"}`))
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409; body=%s", recorder.Code, recorder.Body)
+	}
+}
+
+func TestBackupTraversalNotFound(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "haproxy.cfg"), []byte("secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	handler := newTestHandler(t, haproxy.New(haproxy.Options{BackupDir: filepath.Join(dir, "backups")}))
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/backups/..%2Fhaproxy.cfg", nil))
+
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404; body=%s", recorder.Code, recorder.Body)
 	}
 }
 

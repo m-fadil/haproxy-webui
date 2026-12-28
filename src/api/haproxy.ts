@@ -1,6 +1,7 @@
 import type {
   ApiErrorPayload,
   ApplyResponse,
+  Backup,
   ConfigResponse,
   NetworkInfo,
   ReloadResponse,
@@ -15,11 +16,13 @@ export type AuthStatus = {
 }
 
 export class ApiError extends Error {
+  status: number
   payload: ApiErrorPayload | null
 
-  constructor(message: string, payload: ApiErrorPayload | null) {
+  constructor(message: string, status: number, payload: ApiErrorPayload | null) {
     super(message)
     this.name = 'ApiError'
+    this.status = status
     this.payload = payload
   }
 }
@@ -58,6 +61,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
         : null
     throw new ApiError(
       errorPayload?.error || `HTTP ${response.status}`,
+      response.status,
       errorPayload,
     )
   }
@@ -98,6 +102,14 @@ export function getNetworkInfo() {
   return request<NetworkInfo>('/api/network')
 }
 
+export function getBackups() {
+  return request<Backup[]>('/api/backups')
+}
+
+export function getBackup(name: string) {
+  return request<{ content: string }>(`/api/backups/${encodeURIComponent(name)}`)
+}
+
 export function validateConfig(content: string) {
   return request<ValidationResponse>('/api/validate', {
     method: 'POST',
@@ -105,10 +117,10 @@ export function validateConfig(content: string) {
   })
 }
 
-export function applyConfig(content: string) {
+export function applyConfig(content: string, baseRevision: string) {
   return request<ApplyResponse>('/api/apply', {
     method: 'POST',
-    body: JSON.stringify({ content }),
+    body: JSON.stringify({ content, baseRevision }),
   })
 }
 

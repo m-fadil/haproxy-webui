@@ -13,8 +13,10 @@ type Manager interface {
 	Meta() haproxy.Meta
 	Read() (haproxy.ReadResult, error)
 	Validate(context.Context, string) (haproxy.Validation, error)
-	Apply(context.Context, string) (haproxy.ApplyResult, error)
+	Apply(ctx context.Context, content string, baseRevision *string) (haproxy.ApplyResult, error)
 	Reload(context.Context) haproxy.Reload
+	Backups() ([]haproxy.Backup, error)
+	ReadBackup(name string) (string, error)
 }
 
 // Options configures the HTTP server.
@@ -68,6 +70,8 @@ func New(manager Manager, opts Options, logger *slog.Logger) http.Handler {
 	mux.HandleFunc("POST /api/auth/setup", s.handleSetup)
 	mux.HandleFunc("POST /api/auth/password", s.handleChangePassword)
 	mux.HandleFunc("GET /api/config", s.handleConfig)
+	mux.HandleFunc("GET /api/backups", s.handleBackups)
+	mux.HandleFunc("GET /api/backups/{name}", s.handleBackup)
 	mux.HandleFunc("GET /api/network", s.handleNetwork)
 	mux.HandleFunc("POST /api/validate", s.handleValidate)
 	mux.HandleFunc("POST /api/apply", s.handleApply)

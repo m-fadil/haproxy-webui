@@ -1,6 +1,8 @@
 package haproxy
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"os/exec"
@@ -14,6 +16,8 @@ var (
 	ErrInvalidConfig = errors.New("invalid config")
 	// ErrReloadFailed means the master CLI rejected the reload.
 	ErrReloadFailed = errors.New("HAProxy reload failed")
+	// ErrStaleConfig means the file changed after the caller read it.
+	ErrStaleConfig = errors.New("config changed on disk")
 )
 
 // Options contains the paths and timeouts used by Manager.
@@ -74,7 +78,12 @@ func (m *Manager) Read() (ReadResult, error) {
 		return ReadResult{}, err
 	}
 	mtime := info.ModTime()
-	return ReadResult{Content: string(data), MTime: &mtime}, nil
+	return ReadResult{Content: string(data), MTime: &mtime, Revision: revision(data)}, nil
+}
+
+func revision(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 func fileExists(path string) bool {

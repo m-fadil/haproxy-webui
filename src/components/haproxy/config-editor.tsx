@@ -6,6 +6,16 @@ import {
   Wand2Icon,
 } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -18,12 +28,15 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { Spinner } from '@/components/ui/spinner'
+import type { BindRow } from '@/lib/binds'
 import { findFormatIssues, formatConfig } from '@/lib/config-format'
 import { CodeEditor } from './code-editor'
 
 type ConfigEditorProps = {
   content: string
   saved: string
+  binds: BindRow[]
+  jump: { line: number } | null
   configPath: string | null
   configExists: boolean | null
   dirty: boolean
@@ -36,6 +49,8 @@ type ConfigEditorProps = {
 export function ConfigEditor({
   content,
   saved,
+  binds,
+  jump,
   configPath,
   configExists,
   dirty,
@@ -46,6 +61,15 @@ export function ConfigEditor({
 }: ConfigEditorProps) {
   const issues = useMemo(() => findFormatIssues(content), [content])
   const [showDiff, setShowDiff] = useState(false)
+  const [confirmingApply, setConfirmingApply] = useState(false)
+  const conflicts = binds.flatMap((bind) =>
+    bind.conflicts
+      .filter((conflict) => conflict.level === 'error')
+      .map(
+        (conflict) =>
+          `${bind.label} in ${bind.section} (line ${bind.line}): ${conflict.text}`,
+      ),
+  )
   const patch = useMemo(() => {
     if (!showDiff || !dirty) return null
     return createTwoFilesPatch(
@@ -94,7 +118,9 @@ export function ConfigEditor({
             <Button
               type="button"
               size="xs"
-              onClick={onApply}
+              onClick={() =>
+                conflicts.length > 0 ? setConfirmingApply(true) : onApply()
+              }
               disabled={disabled}
               title="Validate, write, and reload HAProxy"
             >
@@ -135,6 +161,7 @@ export function ConfigEditor({
             onChange={onChange}
             onFormat={format}
             disabled={disabled}
+            jump={jump}
           />
           {issues.length > 0 && (
             <Alert className="pointer-events-none absolute right-2 bottom-2 z-10 max-w-sm shadow-lg">
@@ -156,6 +183,34 @@ export function ConfigEditor({
           {content.length} characters
         </span>
       </CardFooter>
+
+      <AlertDialog open={confirmingApply} onOpenChange={setConfirmingApply}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Apply with port conflicts?</AlertDialogTitle>
+            <AlertDialogDescription>
+              HAProxy validation does not detect these conflicts.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <ul className="max-h-60 list-disc overflow-y-auto pl-4 text-sm text-destructive">
+            {conflicts.map((conflict) => (
+              <li key={conflict}>{conflict}</li>
+            ))}
+          </ul>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                setConfirmingApply(false)
+                onApply()
+              }}
+            >
+              Apply anyway
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Card>
   )
 }

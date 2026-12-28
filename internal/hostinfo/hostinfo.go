@@ -26,6 +26,8 @@ type Info struct {
 	FQDN      string    `json:"fqdn,omitempty"`
 	Tailnet   string    `json:"tailnet,omitempty"`
 	Addresses []Address `json:"addresses"`
+	// Listeners is null when the listening sockets cannot be read.
+	Listeners []Listener `json:"listeners"`
 }
 
 const (
@@ -50,7 +52,7 @@ var (
 // Detect gathers the hostname, interface addresses, and (when reachable) the
 // Tailscale MagicDNS name and tailnet domain.
 func Detect(ctx context.Context) Info {
-	info := Info{Addresses: []Address{}}
+	info := Info{Addresses: []Address{}, Listeners: listeners()}
 	info.Hostname, _ = os.Hostname()
 
 	interfaces, err := net.Interfaces()

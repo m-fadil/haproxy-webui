@@ -1,8 +1,8 @@
 # HAProxy WebUI
 
-Web UI for managing a single `haproxy.cfg` file: edit with a CodeMirror-based editor, normalize the file format, validate, apply, and reload HAProxy. A network panel shows the hostname, MagicDNS/tailnet name, and non-loopback interface addresses to use in `bind` and `server` directives.
+Web UI for managing a single `haproxy.cfg` file: edit with a CodeMirror-based editor, normalize the file format, validate, apply, and reload HAProxy. A network panel shows the hostname, MagicDNS/tailnet name, and non-loopback interface addresses to use in `bind` and `server` directives. A bind panel lists every `bind` with its listening status and port conflicts.
 
-WebUI compares unsaved edits with the current file on disk. It does not store a separate draft or display config history. A password is required to use the editor and management API.
+WebUI compares unsaved edits with the current file on disk. It does not store a separate draft. Configs replaced by an apply can be loaded back into the editor from the backups list. A password is required to use the editor and management API.
 
 ## Stack
 
@@ -17,7 +17,7 @@ WebUI compares unsaved edits with the current file on disk. It does not store a 
 cmd/webui/main.go             entrypoint, signals, graceful shutdown
 internal/config/              env, .env loader, config validation
 internal/haproxy/             domain: meta, read, validate, apply, reload
-internal/hostinfo/            hostname, interface addresses, MagicDNS name
+internal/hostinfo/            hostname, interface addresses, MagicDNS name, TCP listeners
 internal/httpapi/             HTTP: router, handlers, static SPA, middleware
 Makefile                      dev, build, test, lint, clean
 .github/workflows/            CI and release workflows
@@ -27,7 +27,9 @@ src/api/haproxy.ts            API client
 src/hooks/use-haproxy-config.ts  config state and actions
 src/types/haproxy.ts          API types
 src/components/haproxy/       config and network feature components
+src/lib/binds.ts              bind parsing, listening status, port conflicts
 src/lib/config-format.ts      LF/EOF/trailing-whitespace checks and formatting
+src/lib/line-refs.ts          config line references in HAProxy output
 src/components/layout/        app header and footer
 src/components/ui/            shadcn components
 src/lib/utils.ts              cn()
@@ -218,13 +220,23 @@ HAPROXY_BIN=/usr/local/sbin/haproxy
 
 That stack does not expose the master CLI yet; add `-S` and the socket volume first.
 
+## Port conflicts
+
+`haproxy -c` does not open sockets, so it accepts configs whose ports collide. The bind panel checks the editor content instead:
+
+- **Conflict**: two sections bind the same address and port (HAProxy starts and connections are split between them), or another process already uses the port (the reload fails). Apply asks for confirmation.
+- **Warning**: a wildcard bind overlaps a specific address, or a section repeats a bind.
+
+Listening status comes from `/proc/net/tcp` and `/proc/net/tcp6`, so it is only meaningful when the WebUI shares HAProxy's network namespace, as in the Compose stack. Owners are shown by UID. Binds that use environment variables, hostnames, UNIX sockets, QUIC/UDP, `.if` blocks, `interface`, or `namespace` are listed but not checked for conflicts.
+
 ## Apply flow
 
 1. The config is validated with `haproxy -c`.
-2. The previous config is backed up to `HAPROXY_BACKUP_DIR`.
-3. The new config is written to a temporary file in the same directory, then renamed atomically.
-4. The WebUI sends `reload` to the master CLI.
-5. If the reload fails and a previous config exists, it is restored and the reload is retried. Without a previous config, the new file stays on disk and the failure is reported.
+2. If the file on disk no longer matches the version the editor loaded, the apply stops with HTTP 409 and nothing is written.
+3. The previous config is backed up to `HAPROXY_BACKUP_DIR`. The newest 50 can be loaded into the editor from **Backups**.
+4. The new config is written to a temporary file in the same directory, then renamed atomically.
+5. The WebUI sends `reload` to the master CLI.
+6. If the reload fails and a previous config exists, it is restored and the reload is retried. Without a previous config, the new file stays on disk and the failure is reported.
 
 `Apply` is serialized with a mutex so two requests cannot overwrite each other.
 
@@ -238,9 +250,11 @@ That stack does not expose the master CLI yet; add `-S` and the socket volume fi
 | `POST` | `/api/auth/setup` | Set the first password with `password` and `confirmPassword` |
 | `POST` | `/api/auth/password` | Change the password with `currentPassword`, `password`, and `confirmPassword` |
 | `GET` | `/api/config` | Current config contents |
-| `GET` | `/api/network` | Hostname, interface addresses, and MagicDNS/tailnet name |
+| `GET` | `/api/backups` | Backup names and times, newest first |
+| `GET` | `/api/backups/{name}` | Contents of one backup |
+| `GET` | `/api/network` | Hostname, interface addresses, MagicDNS/tailnet name, and TCP listeners |
 | `POST` | `/api/validate` | Validate `{ "content": "..." }` |
-| `POST` | `/api/apply` | Validate, back up, write, reload |
+| `POST` | `/api/apply` | Validate, back up, write, reload. Send the `revision` from `/api/config` as `baseRevision` to reject the apply if the file has changed; without it, the file is overwritten |
 | `POST` | `/api/reload` | Reload without changing the config |
 
 Configuration requests with bodies use `Content-Type: application/json` and a 2 MiB limit. Authentication uses a session cookie. Health, session status, login, and initial setup are accessible without a session.
@@ -271,5 +285,5 @@ Do not expose the UI to a public network. If it must be reachable over Tailscale
 ## Phase 1 limitations
 
 - Raw editor only; no full structured form for every HAProxy directive yet.
-- No persistent drafts, UI history, multi-file config, or audit log.
+- No persistent drafts, multi-file config, or audit log.
 - Reload only through the master CLI; no `kill -USR2` fallback yet.

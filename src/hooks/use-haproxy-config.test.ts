@@ -13,6 +13,7 @@ const configPayload = {
   socketExists: true,
   content: 'global\n    maxconn 100\n',
   mtime: null,
+  revision: 'r1',
 }
 
 function jsonResponse(status: number, body: unknown) {
@@ -63,6 +64,52 @@ describe('useHAProxyConfig', () => {
     )
     expect(result.current.status?.kind).toBe('error')
     expect(result.current.status?.text).toBe('HAProxy reload failed.')
+  })
+
+  it('keeps edits and moves the diff base when the file changed on disk', async () => {
+    const { result } = renderHook(() => useHAProxyConfig())
+    await waitFor(() => expect(result.current.busy).toBeNull())
+    act(() => result.current.setContent('mine\n'))
+
+    handlers['/api/apply'] = () => jsonResponse(409, { error: 'changed' })
+    handlers['/api/config'] = () =>
+      jsonResponse(200, { ...configPayload, content: 'theirs\n', revision: 'r2' })
+    await act(() => result.current.apply())
+
+    expect(result.current.content).toBe('mine\n')
+    expect(result.current.saved).toBe('theirs\n')
+    expect(result.current.status?.kind).toBe('error')
+    expect(result.current.busy).toBeNull()
+
+    handlers['/api/apply'] = () =>
+      jsonResponse(200, {
+        ok: true,
+        validation: { ok: true, output: '' },
+        reload: { ok: true, output: '' },
+        backup: null,
+        revision: 'r3',
+      })
+    await act(() => result.current.apply())
+    act(() => result.current.setContent('mine again\n'))
+    await act(() => result.current.apply())
+
+    const revisions = vi
+      .mocked(fetch)
+      .mock.calls.filter(([url]) => url === '/api/apply')
+      .map(([, init]) => JSON.parse(String(init?.body)).baseRevision)
+    expect(revisions).toEqual(['r1', 'r2', 'r3'])
+  })
+
+  it('loads a backup into the editor without marking it saved', async () => {
+    handlers['/api/backups/old.cfg'] = () => jsonResponse(200, { content: 'old\n' })
+    const { result } = renderHook(() => useHAProxyConfig())
+    await waitFor(() => expect(result.current.busy).toBeNull())
+
+    await act(() => result.current.loadBackup('old.cfg'))
+
+    expect(result.current.content).toBe('old\n')
+    expect(result.current.saved).toBe(configPayload.content)
+    expect(result.current.dirty).toBe(true)
   })
 
   it('keeps the new config marked as saved when rollback did not run', async () => {
