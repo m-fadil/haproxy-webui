@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { analyzeBinds, parseBinds, serverTargets } from './binds'
+import { analyzeBinds, parseBinds, serverTargets, sortBinds, type BindSort } from './binds'
 
 const listen = (name: string, ...binds: string[]) =>
   [`listen ${name}`, ...binds.map((bind) => `    bind ${bind}`), ''].join('\n')
@@ -85,6 +85,22 @@ describe('analyzeBinds conflicts', () => {
     const saved = listen('a', ':8080')
     expect(levels(listen('a', ':8080', ':9000'), saved, listeners)).toEqual([[], ['error']])
     expect(levels(listen('a', '127.0.0.1:8080'), saved, listeners)).toEqual([[]])
+  })
+})
+
+describe('sortBinds', () => {
+  it('orders by port, name, and status, and keeps config order for ties', () => {
+    const saved =
+      listen('app-10', ':9000', '/run/a.sock') + listen('app-2', ':443', ':80') + listen('Zed', ':8080')
+    const listeners = [443, 9000].map((port) => ({ address: '0.0.0.0', port, uid: 99 }))
+    const rows = analyzeBinds(`${saved}${listen('b', ':443', ':81')}`, saved, listeners)
+    const order = (sort: BindSort) => sortBinds(rows, sort).map(({ label }) => label)
+    const config = [':9000', '/run/a.sock', ':443', ':80', ':8080', ':443', ':81']
+
+    expect(order('port')).toEqual([':80', ':81', ':443', ':443', ':8080', ':9000', '/run/a.sock'])
+    expect(order('name')).toEqual([':443', ':80', ':9000', '/run/a.sock', ':443', ':81', ':8080'])
+    expect(order('status')).toEqual([':443', ':443', ':80', ':8080', ':81', '/run/a.sock', ':9000'])
+    expect(order('config')).toEqual(config)
   })
 })
 

@@ -24,6 +24,8 @@ export type BindConflict = { level: 'error' | 'warning'; text: string }
 
 export type BindRow = Bind & { status: BindStatus; conflicts: BindConflict[] }
 
+export type BindSort = 'config' | 'port' | 'name' | 'status'
+
 type Endpoint = { address: string; from: number; to: number; v6only?: boolean }
 
 const sectionPattern =
@@ -136,6 +138,37 @@ function compare(a: Endpoint, b: Endpoint): 'same' | 'overlap' | null {
   if (a.from > b.to || b.from > a.to) return null
   if (a.address === b.address) return 'same'
   return covers(a, b) || covers(b, a) ? 'overlap' : null
+}
+
+const statusOrder: BindStatus[] = [
+  'not listening',
+  'not applied',
+  'not checked',
+  'listening',
+]
+
+// Returns binds in display order; ties keep their config order.
+export function sortBinds(binds: BindRow[], sort: BindSort): BindRow[] {
+  // Binds without a known port go last.
+  const port = ({ endpoint }: BindRow) => endpoint?.from ?? 65536
+  // Conflicts first, then binds that are not listening.
+  const severity = ({ conflicts, status }: BindRow) =>
+    conflicts.some(({ level }) => level === 'error')
+      ? -1
+      : statusOrder.indexOf(status)
+
+  switch (sort) {
+    case 'config':
+      return binds
+    case 'port':
+      return binds.toSorted((a, b) => port(a) - port(b))
+    case 'name':
+      return binds.toSorted((a, b) =>
+        a.section.localeCompare(b.section, undefined, { numeric: true }),
+      )
+    case 'status':
+      return binds.toSorted((a, b) => severity(a) - severity(b))
+  }
 }
 
 const bindKey = ({ section, label }: Bind) => `${section}\n${label}`

@@ -10,7 +10,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
-import { serverTargets, type BindRow } from '@/lib/binds'
+import { serverTargets, sortBinds, type BindRow, type BindSort } from '@/lib/binds'
 import type { ConnectionTest } from '@/types/haproxy'
 
 export function BindPanel({
@@ -22,7 +22,8 @@ export function BindPanel({
 }) {
   // Keyed by address, so editing a server drops its old result.
   const [tests, setTests] = useState<Record<string, ConnectionTest | 'testing'>>({})
-  const rows = binds.map((bind) => {
+  const [sort, setSort] = useState<BindSort>('config')
+  const rows = sortBinds(binds, sort).map((bind) => {
     const targets = serverTargets(bind)
     return { bind, targets, addresses: targets.flatMap(({ address }) => address ?? []) }
   })
@@ -67,6 +68,21 @@ export function BindPanel({
         )}
       </CardHeader>
       <CardContent>
+        {binds.length > 1 && (
+          <label className="mb-2 flex items-center gap-2 px-1.5 text-xs text-muted-foreground">
+            Sort by
+            <select
+              className="h-6 rounded-md border bg-background px-1.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              value={sort}
+              onChange={(event) => setSort(event.target.value as BindSort)}
+            >
+              <option value="config">Config order</option>
+              <option value="port">Port</option>
+              <option value="name">Name</option>
+              <option value="status">Status (problems first)</option>
+            </select>
+          </label>
+        )}
         {binds.length === 0 ? (
           <p className="text-xs text-muted-foreground">No bind lines found.</p>
         ) : (
