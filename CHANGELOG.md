@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## v0.6.1 - 2026-12-28
+
+### Added
+
+- Sort the bind ports panel by config order, port, name, or status.
 
 ### Changed
 
